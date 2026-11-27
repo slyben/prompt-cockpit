@@ -1125,15 +1125,34 @@ const sessionControlsPanel = initSessionControlsPanel({
 const { refreshGitGuardMode, refreshHandshakeStatus, refreshPermissionRulesList } = sessionControlsPanel;
 
 const sessionLabelErrorEl = document.getElementById('sessionLabelError');
+const sessionRenameModal = document.getElementById('sessionRenameModal');
+const sessionRenameForm = document.getElementById('sessionRenameForm');
+const sessionRenameInput = document.getElementById('sessionRenameInput');
+const sessionRenameSsh = document.getElementById('sessionRenameSsh');
+let sessionSshMarked = false;
 
 sessionLabelEl.addEventListener('click', () => {
   if (!sessionId) return;
-  // Pre-filled with whatever durable title (session-titles.js) this
-  // session already has, so re-opening the prompt to tweak a title doesn't
-  // start from blank - `prompt()`'s own default-value arg does this for
-  // free, no extra state needed beyond what applySession already tracks.
-  const next = prompt('Rename this session:', currentSessionName || '');
-  if (next === null) return; // cancelled
+  sessionRenameInput.value = currentSessionName || '';
+  sessionRenameSsh.checked = sessionSshMarked;
+  sessionRenameModal.showModal();
+  sessionRenameInput.select();
+});
+
+document.getElementById('sessionRenameCancel').addEventListener('click', () => sessionRenameModal.close());
+
+sessionRenameForm.addEventListener('submit', () => {
+  if (!sessionId) return;
+  sessionSshMarked = sessionRenameSsh.checked;
+  tabChrome.setSshMarked(sessionSshMarked);
+  try {
+    const key = `cockpit:ssh-tab:${sessionId}`;
+    if (sessionSshMarked) localStorage.setItem(key, '1');
+    else localStorage.removeItem(key);
+  } catch { /* storage unavailable */ }
+
+  const next = sessionRenameInput.value;
+  if (next === (currentSessionName || '')) return;
   tabChrome.rename(next);
   sessionLabelErrorEl.hidden = true;
   fetch(`/api/sessions/${sessionId}/title`, {
@@ -1225,6 +1244,9 @@ function returnToLauncher() {
   sessionToken = null;
   lastSeq = 0;
   clearActiveSession();
+  sessionRenameModal.close();
+  sessionSshMarked = false;
+  tabChrome.setSshMarked(false);
   tabChrome.rename(null); // a tab name the user set only makes sense for the session it was set on
   tabChrome.setAutoName('Prompt Cockpit');
   tabChrome.setState('idle');
@@ -2441,6 +2463,12 @@ function connect(id, token, { reconnect = false } = {}) {
     // already opened, and disables compose out from under the live session.
     ws.onopen = ws.onclose = ws.onerror = ws.onmessage = null;
     ws.close();
+  }
+  if (sessionId !== id) {
+    sessionRenameModal.close();
+    sessionSshMarked = false;
+    try { sessionSshMarked = localStorage.getItem(`cockpit:ssh-tab:${id}`) === '1'; } catch { /* storage unavailable */ }
+    tabChrome.setSshMarked(sessionSshMarked);
   }
   sessionId = id;
   sessionToken = token;

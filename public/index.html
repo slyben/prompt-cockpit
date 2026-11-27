@@ -241,6 +241,20 @@
     </div>
   </dialog>
 
+  <dialog id="sessionRenameModal" class="modal" aria-labelledby="sessionRenameTitle">
+    <form id="sessionRenameForm" class="modal-box" method="dialog">
+      <header class="modal-header"><strong id="sessionRenameTitle">Rename this session</strong></header>
+      <div class="modal-body">
+        <p><label>Session name <input id="sessionRenameInput" type="text" autofocus></label></p>
+        <label><input id="sessionRenameSsh" type="checkbox"> Mark tab as via SSH</label>
+      </div>
+      <footer>
+        <button type="button" id="sessionRenameCancel" class="btn">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save</button>
+      </footer>
+    </form>
+  </dialog>
+
   <dialog id="dirBrowserModal" class="modal" aria-labelledby="dirBrowserTitle">
     <div class="modal-box">
       <header class="modal-header" id="dirBrowserTitle"><span id="dirPath"></span></header>
