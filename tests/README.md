@@ -481,3 +481,9 @@ cross-provider start, the Grok/Codex limit wording (neither CLI was installed
 when this was written), the presence pings from real tab activity, the chain
 log's rendering, and the `POST chain` / `POST chain-policy` / `GET chain-log`
 route wiring in `session-actions.js`.
+
+## `@` file picker triggering
+
+`file-picker.test.mjs` covers when an `input` event starts a file search: typed
+`@`, pasted text containing `@` (ignored), and a query pasted after a typed `@`.
+Dropdown rendering and keyboard selection are hand-verified only.
