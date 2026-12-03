@@ -259,7 +259,6 @@ if (isMain) {
     const op = getOperatorToken();
     const url = `http://${HOST}:${PORT}/?op=${op}`;
     console.log(`prompt-cockpit listening on ${url}`);
-    console.log('To update: Claude SDK: npm install @anthropic-ai/claude-agent-sdk@latest | Grok: grok update | Codex: codex update');
 
     if (process.stdin.isTTY) {
       console.log('Press c to copy the URL to clipboard.');

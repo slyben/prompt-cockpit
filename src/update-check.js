@@ -206,14 +206,17 @@ export const updateChecker = createUpdateChecker();
 
 // On-demand report for the terminal: one line per tool. It was asked for, so
 // it skips the popup's cache and quiet window, and a failed check is shown.
+// A CLI that isn't installed (spawn ENOENT) is left out.
 export async function updateReport({ probes = PROBES, deps = {} } = {}) {
-  return Promise.all(UPDATE_CHECK_TOOLS.map(async (tool) => {
+  const lines = await Promise.all(UPDATE_CHECK_TOOLS.map(async (tool) => {
     try {
       const { current, latest, command, note, label } = await probes[tool](deps);
       if (!isNewerVersion(latest, current)) return `${label}: up to date (${current})`;
       return `${label}: an update is available (${current} -> ${latest}). To update, run: ${command}\n  ${note}`;
     } catch (err) {
+      if (err.code === 'ENOENT') return null;
       return `${tool}: could not check (${err.message || err})`;
     }
   }));
+  return lines.filter(Boolean);
 }
