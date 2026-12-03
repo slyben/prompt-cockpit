@@ -13,6 +13,7 @@ import { createResultEpochTracker } from './result-epoch.js';
 import { rootFolderGuard } from './root-folder-guard.js';
 import { claudeSubscriptionEnv } from './claude-subscriptions.js';
 import { createCockpitToolsServer, COCKPIT_TOOLS_SERVER } from './cockpit-tools.js';
+import { createSafetyRecheck } from './claude-safety-recheck.js';
 
 // System-prompt anchor for the /ask cross-session delegation feature -
 // out-of-band confirmation (not part of any one turn, so it can't be
@@ -208,6 +209,14 @@ export function startSession({ cwd, additionalDirectories, resume, model, effort
   // sentinel result could defeat by flipping to 'idle' mid-turn.
   let sentinelResolved = false;
 
+  const safetyRecheck = createSafetyRecheck({
+    getMode: () => currentMode,
+    setCliMode: (mode) => handle.setPermissionMode(mode),
+    // The CLI is stuck in `default`: report that, so nothing gets auto-allowed
+    // on the strength of an auto-mode classifier that is no longer running.
+    onRestoreError: () => { currentMode = 'default'; },
+  });
+
   const handle = queryImpl({
     prompt: inputQueue,
     options: {
@@ -249,13 +258,21 @@ export function startSession({ cwd, additionalDirectories, resume, model, effort
         // `input` straight back, which the tool reads as "user did not
         // answer" (empty `answers`), so it either parks forever or silently
         // resolves empty instead of prompting.
-        if (toolName !== 'AskUserQuestion' && (AUTO_ALLOW_MODES.has(currentMode) || alwaysAllowTools.has(toolName))) {
+        // A safety-check ask is the CLI insisting on a person, in any mode.
+        // A compound command reports 'subcommandResults', with a reason only
+        // when a safety check is nested inside it.
+        const safetyCheck = opts.decisionReasonType === 'safetyCheck'
+          || (opts.decisionReasonType === 'subcommandResults' && Boolean(opts.decisionReason));
+        const downgraded = safetyRecheck.isDowngraded();
+        if (safetyRecheck.isDowngradedFor(opts.toolUseID)) safetyRecheck.restore();
+        if (toolName !== 'AskUserQuestion' && !safetyCheck && !downgraded && (AUTO_ALLOW_MODES.has(currentMode) || alwaysAllowTools.has(toolName))) {
           return { behavior: 'allow', updatedInput: input };
         }
         return new Promise((resolve) => {
           const requestId = randomUUID();
           pendingApprovals.set(requestId, { resolve, toolName });
-          onApprovalRequest?.({ requestId, toolName, input, title: opts.title, displayName: opts.displayName });
+          const title = opts.title || (safetyCheck ? `Safety check: ${opts.decisionReason}` : undefined);
+          onApprovalRequest?.({ requestId, toolName, input, title, displayName: opts.displayName });
         });
       },
       // MCP "needs-auth" badge. Only 'url' (OAuth-style) elicitation is
@@ -279,7 +296,9 @@ export function startSession({ cwd, additionalDirectories, resume, model, effort
       // Claude settings. Read the server-wide value on every Bash call so a
       // settings change takes effect immediately, not on restart.
       hooks: {
+        PostToolBatch: [{ hooks: [safetyRecheck.postToolBatch] }],
         PreToolUse: [
+          { hooks: [safetyRecheck.preToolUse] },
           {
             matcher: 'Bash',
             hooks: [
@@ -399,13 +418,18 @@ export function startSession({ cwd, additionalDirectories, resume, model, effort
         if (message.type === 'system' && message.subtype === 'init') {
           currentMode = message.permissionMode; // resumed sessions may not start in `default`
           onStateChange(pendingTurns > 0 ? 'running' : 'idle');
+        } else if (message.type === 'system' && message.subtype === 'permission_denied') {
+          safetyRecheck.noteDenied(message);
         } else if (message.type === 'system' && message.subtype === 'status' && message.permissionMode) {
+          // Our own one-call switch to `default` is not a session mode change.
+          if (safetyRecheck.isDowngraded()) continue;
           // The CLI can move itself out of the mode we started/set it to
           // (e.g. accepting a plan exits `plan`) without a setMode() call
           // from us - `init` alone misses that. This is the SDK's own
           // authoritative signal for it.
           currentMode = message.permissionMode;
         } else if (message.type === 'result') {
+          safetyRecheck.endTurn();
           const consumed = resultEpoch.consumeFifo();
           resultEpoch.applyResultStamp(message, consumed);
           // A stale result belongs to a force-idled generation whose
@@ -566,6 +590,7 @@ export function startSession({ cwd, additionalDirectories, resume, model, effort
   }
 
   async function setMode(mode) {
+    safetyRecheck.cancel();
     await handle.setPermissionMode(mode);
     currentMode = mode;
   }

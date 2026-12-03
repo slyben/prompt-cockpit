@@ -288,6 +288,20 @@ as the rest of this app. Verify by hand: trigger a real `AskUserQuestion`
 call and confirm the form renders with real options, an answer round-trips
 correctly, and Skip denies cleanly instead of parking.
 
+Auto-mode safety-check refusals (`src/claude-safety-recheck.js`): the CLI
+denies a call such as a dangerous `rm` without ever asking an SDK host, so
+Cockpit has the model re-issue it and evaluates that one call in `default`
+mode, where it is an ordinary untimed ask. `session.test.mjs` covers the
+hook and `canUseTool` wiring with a fake handle, including that safety-check
+asks (including ones nested in a compound command) are never auto-allowed
+and that retry notes are capped per turn. **Hand-verified only** (CLI 2.1.335, relies on
+undocumented behavior, so re-check on SDK bumps): that the refusal arrives as
+`permission_denied` with `decision_reason_type: "safetyCheck"`, that
+`PostToolBatch` fires after it, and that a mode switch inside `PreToolUse`
+applies to that same call. Not verified: refusals inside a subagent. To
+check by hand, in auto mode ask Claude to run, unmodified,
+`D="$(mktemp -d)"; rm -rf "$D"/*` and confirm the approval banner appears.
+
 Queued prompts are echoed into the transcript only when the provider takes
 them (`queued-echo.test.mjs` for Claude and the delegated-reply button,
 plus one test each in the Codex and Grok session files). Grok does not feed
