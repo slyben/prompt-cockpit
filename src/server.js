@@ -23,6 +23,7 @@ import { serveStatic } from './static-files.js';
 import { checkOperatorToken, getOperatorToken } from './operator-auth.js';
 import { BodyTooLargeError, MAX_BODY_BYTES } from './http-utils.js';
 import { listClaudeModels } from './claude-models.js';
+import { updateReport } from './update-check.js';
 
 const HOST = '127.0.0.1';
 const PORT = Number(process.env.PORT) || 4317;
@@ -258,15 +259,25 @@ if (isMain) {
     const op = getOperatorToken();
     const url = `http://${HOST}:${PORT}/?op=${op}`;
     console.log(`prompt-cockpit listening on ${url}`);
+    console.log('To update: Claude SDK: npm install @anthropic-ai/claude-agent-sdk@latest | Grok: grok update | Codex: codex update');
 
     if (process.stdin.isTTY) {
       console.log('Press c to copy the URL to clipboard.');
+      console.log('Press v to check for updates from here.');
+      let checking = false;
       readline.emitKeypressEvents(process.stdin);
       process.stdin.setRawMode(true);
       process.stdin.resume();
       process.stdin.on('keypress', (str, key) => {
         if (key && key.ctrl && key.name === 'c') {
           process.exit(0);
+        }
+        if (str === 'v' && !checking) {
+          checking = true;
+          console.log('Checking for updates...');
+          updateReport()
+            .then((lines) => console.log(lines.join('\n')))
+            .finally(() => { checking = false; });
         }
         if (str === 'c') {
           copyToClipboard(url)
