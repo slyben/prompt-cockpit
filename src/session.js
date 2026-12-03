@@ -11,6 +11,7 @@ import {
 } from './git-commit-guard.js';
 import { createResultEpochTracker } from './result-epoch.js';
 import { rootFolderGuard } from './root-folder-guard.js';
+import { pullGuardDenial, blockedCommandMessage } from './git-pull-guard.js';
 import { claudeSubscriptionEnv } from './claude-subscriptions.js';
 import { createCockpitToolsServer, COCKPIT_TOOLS_SERVER } from './cockpit-tools.js';
 import { createSafetyRecheck } from './claude-safety-recheck.js';
@@ -299,6 +300,18 @@ export function startSession({ cwd, additionalDirectories, resume, model, effort
         PostToolBatch: [{ hooks: [safetyRecheck.postToolBatch] }],
         PreToolUse: [
           { hooks: [safetyRecheck.preToolUse] },
+          {
+            matcher: 'Bash|PowerShell',
+            hooks: [
+              async (hookInput) => {
+                const command = hookInput.tool_input?.command;
+                const denial = await pullGuardDenial(command);
+                if (!denial) return { continue: true };
+                onMessage(blockedCommandMessage(command, denial));
+                return { continue: true, hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: denial } };
+              },
+            ],
+          },
           {
             matcher: 'Bash',
             hooks: [

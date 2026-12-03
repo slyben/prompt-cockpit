@@ -9,6 +9,7 @@ import { createGrokExtensions } from './grok-extensions.js';
 import { commandHasGitPush, evaluateGitGuardCommand, guardDeniedMessage, shellCommandFromToolInput } from './git-commit-guard.js';
 import { createResultEpochTracker } from './result-epoch.js';
 import { rootFolderGuard } from './root-folder-guard.js';
+import { pullGuardDenial, blockedCommandMessage } from './git-pull-guard.js';
 
 // Read at load rather than hardcoded: a "keep in sync" comment here drifted
 // silently for two releases before anyone noticed.
@@ -261,6 +262,12 @@ export function startGrokSession({
         const optionId = pickPermissionOption(options, false);
         return { outcome: optionId ? { outcome: 'selected', optionId } : { outcome: 'cancelled' } };
       }
+    }
+    const pullDenial = commandTool && command ? await pullGuardDenial(command) : null;
+    if (pullDenial) {
+      onMessage({ ...blockedCommandMessage(command, pullDenial), session_id: sessionId });
+      const optionId = pickPermissionOption(options, false);
+      return { outcome: optionId ? { outcome: 'selected', optionId } : { outcome: 'cancelled' } };
     }
     if (commandTool && command && commandHasGitPush(command)) {
       if (!onApprovalRequest) return { outcome: { outcome: 'cancelled' } };

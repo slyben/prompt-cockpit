@@ -1064,6 +1064,7 @@ const settings = initSettings({
   onOpen: () => {
     planUsagePanel.syncVisibility();
     refreshGitGuardMode();
+    refreshPullGuard();
     if (!sessionId) return;
     refreshSettingsEffortCatalog();
     mcpPanel.refresh(); // read-only status GET, safe to re-run every open
@@ -1595,6 +1596,35 @@ function showNotice(text) {
   clearTimeout(noticeToast._hideTimer);
   noticeToast._hideTimer = setTimeout(() => noticeToast.classList.remove('show'), 3500);
 }
+
+// A command Cockpit refused outright. Only fresh ones: a reconnect replays the
+// whole transcript, and an old refusal should not pop up again.
+const POPUP_MAX_AGE_MS = 30000;
+function showBlockedCommand(popup) {
+  if (!popup || Date.now() - popup.at > POPUP_MAX_AGE_MS) return;
+  document.getElementById('blockedCommandReason').textContent = popup.reason;
+  document.getElementById('blockedCommandText').textContent = popup.command;
+  const modal = document.getElementById('blockedCommandModal');
+  if (!modal.open) modal.showModal();
+  tabChrome.setNeedsAttention(true);
+}
+
+const gitPullGuardEl = document.getElementById('gitPullGuardBtn');
+async function refreshPullGuard() {
+  const res = await fetch('/api/pull-guard').catch(() => null);
+  if (res?.ok) gitPullGuardEl.checked = (await res.json()).enabled;
+}
+gitPullGuardEl.addEventListener('change', async () => {
+  const enabled = gitPullGuardEl.checked;
+  const res = await fetch('/api/pull-guard', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ enabled }),
+  }).catch(() => null);
+  if (res?.ok) return;
+  gitPullGuardEl.checked = !enabled;
+  showNotice('Could not change the git pull guard');
+});
 
 function showCopyToast(x, y) {
   copyToast.style.left = `${x + 8}px`;
@@ -2608,6 +2638,7 @@ function connect(id, token, { reconnect = false } = {}) {
         availableCommands = payload.message.commands;
         return;
       }
+      showBlockedCommand(payload.message.cockpit_popup);
       // Grab the index the point is about to get *before* rendering, so the
       // DOM stream-view.js is about to build for this message can be tagged
       // with the same index (data-turn-point) - that's what lets hovering a

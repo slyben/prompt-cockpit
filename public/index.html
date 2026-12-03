@@ -242,6 +242,19 @@
     </div>
   </dialog>
 
+  <dialog id="blockedCommandModal" class="modal" aria-labelledby="blockedCommandTitle">
+    <form class="modal-box" method="dialog">
+      <header class="modal-header"><strong id="blockedCommandTitle">Command blocked</strong></header>
+      <div class="modal-body">
+        <p id="blockedCommandReason"></p>
+        <pre id="blockedCommandText"></pre>
+      </div>
+      <footer>
+        <button type="submit" class="btn btn-primary" autofocus>OK</button>
+      </footer>
+    </form>
+  </dialog>
+
   <dialog id="sessionRenameModal" class="modal" aria-labelledby="sessionRenameTitle">
     <form id="sessionRenameForm" class="modal-box" method="dialog">
       <header class="modal-header"><strong id="sessionRenameTitle">Rename this session</strong></header>
@@ -374,6 +387,11 @@
             <span class="hint" title="When enabled, Cockpit checks git commit messages for scope: description format with optional short bullet lines. It inspects -m and -F messages and rejects editor or stdin messages it cannot inspect. Codex commands are checked when its app-server sends a command approval request.">?</span>
           </label>
           <div id="gitGuardError" class="mcp-error" hidden></div>
+          <label class="settings-row">
+            <span>Git pull guard</span>
+            <input type="checkbox" id="gitPullGuardBtn" />
+            <span class="hint" title="Blocks git pull and git fetch without --no-recurse-submodules. Cockpit stores this setting on the server for all sessions, projects and providers. On by default. Codex and Grok commands are checked when they ask Cockpit to approve them.">?</span>
+          </label>
         </div>
 
         <div class="settings-tab-panel" data-settings-tab-panel="project" role="tabpanel">

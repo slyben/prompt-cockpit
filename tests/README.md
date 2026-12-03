@@ -508,3 +508,8 @@ route wiring in `session-actions.js`.
 `file-picker.test.mjs` covers when an `input` event starts a file search: typed
 `@`, pasted text containing `@` (ignored), and a query pasted after a typed `@`.
 Dropdown rendering and keyboard selection are hand-verified only.
+
+Git pull guard (`src/git-pull-guard.js`): `git-pull-guard.test.mjs` covers
+command recognition, the Claude hook and the server-wide switch. The Codex and
+Grok wiring, the popup and the settings checkbox are hand-verified only. The
+check reads command text, so scripts and aliases can get past it.

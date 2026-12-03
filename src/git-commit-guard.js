@@ -170,7 +170,13 @@ function hereDocumentMessage(text) {
   return null;
 }
 
-export function commandHasGitPush(command, depth = 0) {
+export function commandHasGitPush(command) {
+  return commandHasGit(command, (subcommand) => subcommand === 'push');
+}
+
+// True when any git invocation in the command text satisfies
+// `matches(subcommand, args)`.
+export function commandHasGit(command, matches, depth = 0) {
   if (typeof command !== 'string' || depth > 3) return false;
   const words = shellWords(command);
   if (!words) return false;
@@ -230,7 +236,7 @@ export function commandHasGitPush(command, depth = 0) {
           const shellCommand = ['cmd', 'powershell', 'pwsh'].includes(executable)
             ? words.slice(j + 1, end).join(' ')
             : words[j + 1];
-          if (commandHasGitPush(shellCommand, depth + 1)) return true;
+          if (commandHasGit(shellCommand, matches, depth + 1)) return true;
           break;
         }
       }
@@ -250,7 +256,9 @@ export function commandHasGitPush(command, depth = 0) {
         || arg.startsWith('--namespace=') || arg.startsWith('--exec-path=')
         || arg.startsWith('--config-env=')) continue;
       if (arg.startsWith('-')) continue;
-      if (arg.toLowerCase() === 'push') return true;
+      let end = j + 1;
+      while (end < words.length && !boundaries.has(words[end])) end += 1;
+      if (matches(arg.toLowerCase(), words.slice(j + 1, end))) return true;
       break;
     }
     atCommandStart = false;

@@ -9,6 +9,7 @@ import { codexNotificationToMessages } from './codex-messages.js';
 import { createResultEpochTracker } from './result-epoch.js';
 import { commandHasGitPush, evaluateGitGuardCommand, guardDeniedMessage, shellCommandFromToolInput } from './git-commit-guard.js';
 import { rootFolderGuard } from './root-folder-guard.js';
+import { pullGuardDenial, blockedCommandMessage } from './git-pull-guard.js';
 
 function unsupported(name) {
   return async () => { throw new Error(`${name} is not supported on Codex sessions yet`); };
@@ -408,6 +409,15 @@ export function startCodexSession({
           const turnId = params.turnId || activeTurnId;
           if (turnId) {
             try { await manager.request('turn/steer', { threadId, expectedTurnId: turnId, input: [{ type: 'text', text: rootDenial }] }, { timeoutMs: 2000 }); } catch { /* Still deny if steering fails. */ }
+          }
+          return { handled: true, result: legacyApproval ? { decision: 'denied' } : { decision: 'decline' } };
+        }
+        const pullDenial = await pullGuardDenial(command);
+        if (pullDenial) {
+          onMessage({ ...blockedCommandMessage(command, pullDenial), session_id: threadId });
+          const turnId = params.turnId || activeTurnId;
+          if (turnId) {
+            try { await manager.request('turn/steer', { threadId, expectedTurnId: turnId, input: [{ type: 'text', text: pullDenial }] }, { timeoutMs: 2000 }); } catch { /* Still deny if steering fails. */ }
           }
           return { handled: true, result: legacyApproval ? { decision: 'denied' } : { decision: 'decline' } };
         }
