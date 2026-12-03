@@ -2,6 +2,21 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.3]
+- Plan usage: new header button and Settings tab with 5-hour and weekly quota
+  per account, reset date and time with a countdown, and the Claude usage
+  report on demand
+- Diff: the Diff button opens the detail pane's Changes tab instead of a modal;
+  click or Shift-click line numbers and add the excerpt to the prompt
+- Stats: usage history is split into Activity and Cost by model views, with a
+  daily token chart by provider; account limits moved to Plan usage
+- Settings: font, text scale, reading size and line spacing options
+- Tab title: sessions can be marked as via SSH in the rename dialog
+- Reset and Close session no longer add a browser confirm popup after the
+  second click
+- Compose: pasting text that contains @ no longer opens the file picker
+- Dependencies: Claude Agent SDK 0.3.335
+
 ## [0.3.2]
 - Root folder guard: Claude, Codex and Grok sessions can no longer create a
   folder at the root of a Windows drive; the denial reason goes back to the
