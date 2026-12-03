@@ -28,11 +28,12 @@ export function oldestReadingMs(readings) {
 
 const dayKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
-// The current Sunday-to-Saturday week, from { "YYYY-MM-DD": requestCount }.
+// The current Monday-to-Sunday week, from { "YYYY-MM-DD": requestCount }.
 export function weekShares(counts, now = new Date()) {
+  const todayIndex = (now.getDay() + 6) % 7; // Monday = 0
   const days = Array.from({ length: 7 }, (_, i) => {
-    const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay() + i);
-    return { date, count: counts[dayKey(date)] || 0, today: i === now.getDay(), future: i > now.getDay() };
+    const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() - todayIndex + i);
+    return { date, count: counts[dayKey(date)] || 0, today: i === todayIndex, future: i > todayIndex };
   });
   const total = days.reduce((sum, day) => sum + day.count, 0);
   const peak = Math.max(...days.map((day) => day.count));
