@@ -343,6 +343,18 @@ export function startGrokSession({
       consume();
       return;
     }
+    // Echoed here, not in pushInput: a waiting prompt joins the transcript
+    // (and takes a turn number) only once it is about to be sent.
+    turnCounter += 1;
+    onMessage({
+      type: 'user',
+      message: { role: 'user', content: text },
+      parent_tool_use_id: null,
+      turnIndex: turnCounter,
+      queueId: meta.queueId,
+      _cockpitEpoch: meta.epoch,
+      _cockpitQueueId: meta.queueId,
+    });
     promptInFlight = true;
     billedThisTurn = false;
     try {
@@ -389,15 +401,8 @@ export function startGrokSession({
     const queueId = randomUUID();
     const meta = resultEpoch.push(queueId);
     queuedEntries.set(queueId, text);
-    const wireMessage = {
-      type: 'user',
-      message: { role: 'user', content: text },
-      parent_tool_use_id: null,
-    };
-    turnCounter += 1;
     pendingTurns += 1;
     openPromptText = text;
-    onMessage({ ...wireMessage, turnIndex: turnCounter, queueId, _cockpitEpoch: meta.epoch, _cockpitQueueId: queueId });
     onStateChange('running');
     // Cancel the in-flight prompt so the next session/prompt doesn't land
     // on top of a still-running turn (that path double-recorded the new

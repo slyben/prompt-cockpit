@@ -37,7 +37,7 @@ const ASK_SYSTEM_PROMPT_APPEND = 'This Claude Code session may run inside Prompt
 // re-dispatches it if a consumer is waiting and nothing is in flight - so
 // `pending` only ever holds what's actually queued behind a running turn.
 function createInputQueue() {
-  const pending = []; // { id, message, text } - id/text null for untracked pushes (the startup sentinel)
+  const pending = []; // { id, message, text, onDispatch } - id/text null for untracked pushes (the startup sentinel)
   let waiting = null;
   let closed = false;
   // True while some message has been handed to the SDK with no `result`
@@ -46,28 +46,34 @@ function createInputQueue() {
   // would coalesce into the same CLI result and strand pendingTurns high.
   let inFlight = false;
 
+  // The single point where an entry stops being queued.
+  function take() {
+    const entry = pending.shift();
+    inFlight = true;
+    entry.onDispatch?.();
+    return { value: entry.message, done: false };
+  }
+
   // Hands the head of `pending` to a waiting consumer once nothing else is
   // in flight. Called after every push and resultReceived so a queued
   // message advances the instant the previous result arrives, not only
   // when the SDK happens to call next() again.
   function pump() {
     if (!waiting || pending.length === 0 || inFlight) return;
-    const entry = pending.shift();
-    inFlight = true;
     const resolve = waiting;
     waiting = null;
-    resolve({ value: entry.message, done: false });
+    resolve(take());
   }
 
   return {
-    // `meta` ({id, text}) is how pushInput() makes an entry visible/
+    // `meta` ({id, text, onDispatch}) is how pushInput() makes an entry visible/
     // addressable in the queue; the startup sentinel omits it, and since
     // it's always the very first thing pushed (nothing else can be in
     // flight yet), pump() dispatches it immediately - it never lingers in
     // `pending` long enough to appear tracked or untracked in practice.
     push(userMessage, meta) {
       if (closed) return { queued: false };
-      const entry = { id: meta?.id ?? null, message: userMessage, text: meta?.text ?? null };
+      const entry = { id: meta?.id ?? null, message: userMessage, text: meta?.text ?? null, onDispatch: meta?.onDispatch };
       pending.push(entry);
       pump();
       return { queued: pending.includes(entry) };
@@ -151,9 +157,7 @@ function createInputQueue() {
             return Promise.resolve({ value: undefined, done: true });
           }
           if (pending.length > 0 && !inFlight) {
-            const entry = pending.shift();
-            inFlight = true;
-            return Promise.resolve({ value: entry.message, done: false });
+            return Promise.resolve(take());
           }
           return new Promise((resolve) => {
             waiting = resolve;
@@ -402,13 +406,6 @@ export function startSession({ cwd, additionalDirectories, resume, model, effort
           // authoritative signal for it.
           currentMode = message.permissionMode;
         } else if (message.type === 'result') {
-          // resultReceived() clears the in-flight gate and immediately
-          // hands the next queued entry to the SDK, shrinking `pending`
-          // right here - without this, a queued turn that starts running
-          // the ordinary way never tells the client, so the queue panel
-          // keeps showing it as queued until some unrelated edit broadcasts.
-          inputQueue.resultReceived();
-          onQueueChange?.(inputQueue.list());
           const consumed = resultEpoch.consumeFifo();
           resultEpoch.applyResultStamp(message, consumed);
           // A stale result belongs to a force-idled generation whose
@@ -422,6 +419,11 @@ export function startSession({ cwd, additionalDirectories, resume, model, effort
           // onStateChange broadcasts synchronously - calling it first
           // shipped a corrected state with a stale count nothing then fixed.
           onMessage(message);
+          // Only now: this hands the next queued entry to the SDK and echoes
+          // its prompt, which must land after this result in the transcript.
+          // The broadcast tells the queue panel that entry left the queue.
+          inputQueue.resultReceived();
+          onQueueChange?.(inputQueue.list());
           onStateChange(pendingTurns > 0 ? 'running' : 'idle');
           continue; // already delivered above - skip the generic onMessage(message) below
         } else if (message.type === 'system' && message.subtype === 'elicitation_complete') {
@@ -473,15 +475,19 @@ export function startSession({ cwd, additionalDirectories, resume, model, effort
     // stable id of its own - see the comment on user_message_uuid above).
     const queueId = randomUUID();
     const meta = resultEpoch.push(queueId);
-    const { queued } = inputQueue.push(wireMessage, { id: queueId, text });
-
-    // The CLI never echoes the prompt back on the output stream, so
-    // without this local echo the transcript pane never shows what was
-    // sent. Echoed unconditionally, queued or not - removeQueued() below
-    // only un-queues it, it doesn't retract this echo.
-    turnCounter += 1;
     pendingTurns += 1;
-    onMessage({ ...wireMessage, turnIndex: turnCounter, queueId, _cockpitEpoch: meta.epoch, _cockpitQueueId: queueId });
+    // The CLI never echoes the prompt back on the output stream, so without
+    // this local echo the transcript pane never shows what was sent. It waits
+    // for dispatch: until then the prompt lives in the queue panel only, and a
+    // dropped one never reaches the transcript or takes a turn number.
+    const { queued } = inputQueue.push(wireMessage, {
+      id: queueId,
+      text,
+      onDispatch: () => {
+        turnCounter += 1;
+        onMessage({ ...wireMessage, turnIndex: turnCounter, queueId, _cockpitEpoch: meta.epoch, _cockpitQueueId: queueId });
+      },
+    });
     onStateChange('running');
     if (queued) onQueueChange?.(inputQueue.list());
     // Cross-session delegation: the registry needs this to correlate a

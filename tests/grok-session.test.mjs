@@ -635,3 +635,13 @@ test('init failure goes to error state', async () => {
   assert.ok(states.includes('error'));
   assert.match(String(errors[0]), /auth failed/);
 });
+
+test('Grok echoes a prompt only when it is about to be sent', async () => {
+  const { session, messages } = startFake();
+  const echoed = () => messages.filter((m) => m.type === 'user');
+  // Still starting up: the prompt is waiting, not taken.
+  session.pushInput('early');
+  assert.equal(echoed().length, 0);
+  for (let i = 0; i < 5; i += 1) await flush();
+  assert.deepEqual(echoed().map((m) => [m.turnIndex, m.message.content]), [[1, 'early']]);
+});

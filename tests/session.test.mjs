@@ -129,8 +129,29 @@ function startFakeSession(overrides = {}) {
   return { handle, session, messages, states, getOptions: () => capturedOptions };
 }
 
+// For tests that need prompts to be taken, which is when they are echoed.
+function startConsumingSession(overrides = {}) {
+  const messages = [];
+  let handle;
+  const session = startSession({
+    cwd: '/tmp',
+    queryImpl: (opts) => { handle = fakeQueryHandleConsuming(opts.prompt); return handle; },
+    onMessage: (msg) => messages.push(msg),
+    onStateChange: () => {},
+    onError: () => {},
+    onApprovalRequest: () => {},
+    ...overrides,
+  });
+  return { handle, session, messages };
+}
+
+async function finishTurn(handle) {
+  handle.push({ type: 'result', subtype: 'success', num_turns: 1 });
+  await flush();
+}
+
 test('turnIndex counts pushInput() calls starting from turnIndexOffset', async () => {
-  const { handle, session, messages } = startFakeSession({ turnIndexOffset: 5 });
+  const { handle, session, messages } = startConsumingSession({ turnIndexOffset: 5 });
   await initHandle(handle);
 
   session.pushInput('first');
@@ -138,6 +159,7 @@ test('turnIndex counts pushInput() calls starting from turnIndexOffset', async (
   assert.deepEqual(turnIndexes(), [6]);
 
   session.pushInput('second');
+  await finishTurn(handle);
   assert.deepEqual(turnIndexes(), [6, 7]);
 });
 
@@ -175,18 +197,20 @@ test('a conversation_reset message (/clear) resets turnIndex back to 1, not the 
   // Regression test for the residual rewind edge: /clear starts a fresh
   // conversation, so turnCounter has to restart with it or every rewind
   // button minted afterward indexes against the wrong transcript position.
-  const { handle, session, messages } = startFakeSession({ turnIndexOffset: 3 });
+  const { handle, session, messages } = startConsumingSession({ turnIndexOffset: 3 });
   await initHandle(handle);
 
   session.pushInput('pre-clear turn');
   const turnIndexes = () => messages.filter((m) => 'turnIndex' in m).map((m) => m.turnIndex);
   assert.deepEqual(turnIndexes(), [4]);
 
+  await finishTurn(handle);
   handle.push({ type: 'conversation_reset', new_conversation_id: 'c2', session_id: 's1', uuid: 'u1' });
   await flush();
 
   session.pushInput('post-clear turn one');
   session.pushInput('post-clear turn two');
+  await finishTurn(handle);
   assert.deepEqual(turnIndexes(), [4, 1, 2]);
 });
 
@@ -197,13 +221,12 @@ test('a conversation_reset message (/clear) resets turnIndex back to 1, not the 
 // behind a still-running one would be. Good enough to test the queue
 // mutations in isolation without wiring a second fake consumer loop.
 test('listQueue/removeQueued/reorderQueue/sendNow manage the visible input queue', async () => {
-  const { handle, session, messages, states } = startFakeSession();
+  const { handle, session, states } = startFakeSession();
   await initHandle(handle);
 
-  session.pushInput('first');
-  session.pushInput('second');
-  session.pushInput('third');
-  const [id1, id2, id3] = messages.filter((m) => 'queueId' in m).map((m) => m.queueId);
+  const id1 = session.pushInput('first');
+  const id2 = session.pushInput('second');
+  const id3 = session.pushInput('third');
   assert.equal(session.listQueue().length, 3);
   assert.deepEqual(session.listQueue().map((e) => e.text), ['first', 'second', 'third']);
 
@@ -240,7 +263,7 @@ test('listQueue/removeQueued/reorderQueue/sendNow manage the visible input queue
 // human ever seeing the question. It must always reach onApprovalRequest
 // instead, regardless of mode, same as it would in `default`/`plan`.
 test('interrupt() calls the SDK handle without closing the input queue - pushInput still works after', async () => {
-  const { handle, session, messages } = startFakeSession();
+  const { handle, session, messages } = startConsumingSession();
   await initHandle(handle);
 
   await session.interrupt();

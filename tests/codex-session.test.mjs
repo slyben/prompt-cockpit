@@ -834,3 +834,18 @@ test('a command blocked by the commit guard is declined with a visible reason', 
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('Codex echoes a queued prompt only when its turn starts', async () => {
+  const manager = createManager();
+  manager.completeTurns = false;
+  const { handle, messages } = startOptions(manager);
+  const echoed = () => messages.filter((m) => m.type === 'user').map((m) => m.message.content);
+  handle.pushInput('Long task');
+  await waitFor(() => manager.calls.some(([method]) => method === 'turn/start'), 'active turn');
+  handle.pushInput('queued after');
+  assert.deepEqual(echoed(), ['Long task']);
+  manager.emit('turn/completed', { threadId: 'thread-new', turn: { id: 'turn-1', status: 'completed' } });
+  await waitFor(() => echoed().length === 2, 'queued echo');
+  assert.deepEqual(echoed(), ['Long task', 'queued after']);
+  handle.close();
+});

@@ -627,6 +627,14 @@ export function startCodexSession({
       while (!closed && pending.length) {
         const entry = pending.shift();
         emitQueue();
+        // Echoed here, not in pushInput: a queued prompt joins the transcript
+        // (and takes a turn number) only once its turn starts.
+        turnCounter += 1;
+        onMessage({
+          type: 'user', session_id: threadId,
+          message: { role: 'user', content: entry.text }, turnIndex: turnCounter, queueId: entry.id,
+          _cockpitEpoch: entry.epoch, _cockpitQueueId: entry.id,
+        });
         try {
           await runTurn(entry);
         } catch (err) {
@@ -667,13 +675,7 @@ export function startCodexSession({
     if (closed) return null;
     const id = randomUUID();
     const meta = resultEpoch.push(id);
-    turnCounter += 1;
     pending.push({ id, text, epoch: meta.epoch });
-    onMessage({
-      type: 'user', session_id: threadId,
-      message: { role: 'user', content: text }, turnIndex: turnCounter, queueId: id,
-      _cockpitEpoch: meta.epoch, _cockpitQueueId: id,
-    });
     emitQueue();
     onStateChange('running');
     pump();

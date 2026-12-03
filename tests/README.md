@@ -288,6 +288,11 @@ as the rest of this app. Verify by hand: trigger a real `AskUserQuestion`
 call and confirm the form renders with real options, an answer round-trips
 correctly, and Skip denies cleanly instead of parking.
 
+Queued prompts are echoed into the transcript only when the provider takes
+them (`queued-echo.test.mjs` for Claude and the delegated-reply button,
+plus one test each in the Codex and Grok session files). Grok does not feed
+the queue panel, so a Grok prompt that is waiting shows nowhere until sent.
+
 ## MVP3 - reconnect, tab chrome
 
 `event-log.test.mjs` covers `src/event-log.js` directly: seq assignment,
