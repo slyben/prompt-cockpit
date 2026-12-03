@@ -16,10 +16,15 @@ import { costForUsage } from './usage.js';
 import { safeListClaudeSubscriptions } from './claude-subscriptions.js';
 import { cachedScan, mapWithConcurrency, DEFAULT_SCAN_CONCURRENCY } from './scan-cache.js';
 
-// Every configured Claude account's projects dir (deduped), so named
-// accounts count toward the totals too.
+// Every configured Claude account's projects dir, so named accounts count
+// toward the totals too. Deduped: accounts sharing a dir are listed together.
 function defaultProjectsDirs() {
-  return [...new Set(safeListClaudeSubscriptions().subscriptions.map((a) => path.join(a.configDir, 'projects')))];
+  const accountsByDir = new Map();
+  for (const { id, configDir } of safeListClaudeSubscriptions().subscriptions) {
+    const dir = path.join(configDir, 'projects');
+    accountsByDir.set(dir, [...(accountsByDir.get(dir) || []), id]);
+  }
+  return [...accountsByDir].map(([dir, accounts]) => ({ dir, accounts }));
 }
 
 const RANGE_DAYS = { '7d': 7, '30d': 30, all: null };
@@ -102,6 +107,7 @@ export function aggregateGlobalStats(sessionScans, { range = 'all', now = Date.n
   const dailyCounts = new Map(); // dayKey -> assistant-message count
   const dailyByProvider = new Map(); // dayKey -> { claude, grok, codex }
   const dailyTokensByProvider = new Map();
+  const dailyByAccount = {}; // provider -> account id -> dayKey -> message count
   const perProvider = Object.fromEntries(STATS_PROVIDERS.map((id) => [id, emptyProviderTotals()]));
   const modelTokens = new Map(); // model -> input+output tokens (favorite-model ranking only)
   // model -> {inputTokens,outputTokens,cacheReadTokens,cacheWriteTokens,
@@ -118,7 +124,7 @@ export function aggregateGlobalStats(sessionScans, { range = 'all', now = Date.n
   let sessionsInRange = 0;
   let longestSessionMs = 0;
 
-  for (const { rows, firstTs, lastTs, provider } of sessionScans) {
+  for (const { rows, firstTs, lastTs, provider, accounts = [] } of sessionScans) {
     const knownProvider = STATS_PROVIDERS.includes(provider);
     const inRangeRows = cutoff ? rows.filter((r) => r.ts && r.ts >= cutoff) : rows;
     if (inRangeRows.length === 0) continue;
@@ -156,6 +162,10 @@ export function aggregateGlobalStats(sessionScans, { range = 'all', now = Date.n
           const byP = dailyByProvider.get(key) || {};
           byP[provider] = (byP[provider] || 0) + 1;
           dailyByProvider.set(key, byP);
+          for (const account of accounts) {
+            const days = ((dailyByAccount[provider] ||= {})[account] ||= {});
+            days[key] = (days[key] || 0) + 1;
+          }
         }
       }
       const u = row.usage || {};
@@ -227,6 +237,7 @@ export function aggregateGlobalStats(sessionScans, { range = 'all', now = Date.n
     dailyCounts: Object.fromEntries(dailyCounts),
     dailyByProvider: Object.fromEntries(dailyByProvider),
     dailyTokensByProvider: Object.fromEntries(dailyTokensByProvider),
+    dailyByAccount,
     perProvider,
     favoriteModel,
     totalTokens: totalInput + totalOutput + totalCacheRead + totalCacheWrite,
@@ -323,10 +334,14 @@ function trackRefresh(cache, inFlight, key, scanFn) {
 
 async function scanAllProviders(projectsDir, grokSessionsDir, scanCodex) {
   const dirs = Array.isArray(projectsDir) ? projectsDir : [projectsDir];
-  const claudeFiles = (await Promise.all(dirs.map((dir) => listAllSessionFiles(dir)))).flat();
+  const claudeFiles = (await Promise.all(dirs.map(async (entry) => {
+    const { dir, accounts } = typeof entry === 'string' ? { dir: entry } : entry;
+    return (await listAllSessionFiles(dir)).map((file) => ({ ...file, accounts }));
+  }))).flat();
   const scans = await mapWithConcurrency(claudeFiles, DEFAULT_SCAN_CONCURRENCY, async (f) => ({
     ...await cachedScan(f.filePath, f.mtimeMs, scanSessionFile),
     provider: 'claude',
+    accounts: f.accounts,
   }));
   if (grokSessionsDir) {
     const grokFiles = await listAllGrokSessionFiles(grokSessionsDir);

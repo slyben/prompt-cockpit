@@ -425,3 +425,23 @@ test('computeGlobalStats sums Claude transcripts across several account dirs', a
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('computeGlobalStats splits daily requests per Claude account', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'cockpit-stats-accounts-'));
+  try {
+    for (const [i, name] of ['a', 'b'].entries()) {
+      const dir = path.join(root, name, '-p');
+      await mkdir(dir, { recursive: true });
+      await writeFile(path.join(dir, `${i}${i}${i}${i}${i}${i}${i}${i}-1111-1111-1111-111111111111.jsonl`),
+        (assistantLine('2026-08-20T12:00:00.000Z', 'claude-sonnet-5', { input_tokens: 10, output_tokens: 5 }) + '\n').repeat(i + 1));
+    }
+    const stats = await computeGlobalStats(
+      [{ dir: path.join(root, 'a'), accounts: ['default'] }, { dir: path.join(root, 'b'), accounts: ['work'] }],
+      { range: 'all', now: Date.parse('2026-08-20T12:00:00Z'), grokSessionsDir: null, scanCodexSessions: null },
+    );
+    const day = Object.keys(stats.dailyCounts)[0];
+    assert.deepEqual(stats.dailyByAccount, { claude: { default: { [day]: 1 }, work: { [day]: 2 } } });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

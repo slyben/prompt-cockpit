@@ -1,6 +1,21 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { formatResetCountdown } from '../public/plan-usage-panel.js';
+import { formatResetCountdown, weekShares } from '../public/plan-usage-panel.js';
+
+test('weekShares covers Sunday to Saturday around today', () => {
+  // Thursday 2026-12-03, local time.
+  const days = weekShares({ '2026-11-29': 3, '2026-12-01': 6, '2026-12-03': 1, '2026-11-28': 50 }, new Date(2026, 11, 3, 12));
+  assert.deepEqual(days.map((d) => d.count), [3, 0, 6, 0, 1, 0, 0]);
+  assert.deepEqual(days.map((d) => d.share), [0.3, 0, 0.6, 0, 0.1, 0, 0]);
+  assert.equal(days[2].height, 1);
+  assert.equal(days[0].height, 0.5);
+  assert.deepEqual(days.map((d) => d.today), [false, false, false, false, true, false, false]);
+  assert.deepEqual(days.map((d) => d.future), [false, false, false, false, false, true, true]);
+});
+
+test('weekShares reports zeros for a week without requests', () => {
+  assert.ok(weekShares({}).every((d) => d.count === 0 && d.share === 0 && d.height === 0));
+});
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;

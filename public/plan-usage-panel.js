@@ -21,10 +21,68 @@ export function formatResetCountdown(ms) {
   return `in less than ${hours} hour${hours === 1 ? '' : 's'}`;
 }
 
+const dayKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+// The current Sunday-to-Saturday week, from { "YYYY-MM-DD": requestCount }.
+export function weekShares(counts, now = new Date()) {
+  const days = Array.from({ length: 7 }, (_, i) => {
+    const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay() + i);
+    return { date, count: counts[dayKey(date)] || 0, today: i === now.getDay(), future: i > now.getDay() };
+  });
+  const total = days.reduce((sum, day) => sum + day.count, 0);
+  const peak = Math.max(...days.map((day) => day.count));
+  return days.map((day) => ({
+    ...day,
+    share: total ? day.count / total : 0,
+    height: peak ? day.count / peak : 0,
+  }));
+}
+
+// Accounts of a multi-login provider have their own counts; others use the provider's.
+function accountCounts(stats, providerId, accountId) {
+  if (accountId) return stats.dailyByAccount?.[providerId]?.[accountId] || {};
+  return Object.fromEntries(Object.entries(stats.dailyByProvider || {}).map(([day, by]) => [day, by[providerId] || 0]));
+}
+
+function renderWeekChart(counts) {
+  const days = weekShares(counts);
+  const wrap = document.createElement('div');
+  const caption = document.createElement('div');
+  caption.className = 'plan-usage-meta';
+  wrap.append(caption);
+  if (!days.some((day) => day.count)) {
+    caption.textContent = 'No requests recorded this week.';
+    return wrap;
+  }
+  caption.textContent = 'Share of your requests this week';
+  const chart = document.createElement('ol');
+  chart.className = 'plan-usage-week';
+  for (const { date, count, share, height, today, future } of days) {
+    const column = document.createElement('li');
+    column.className = today ? 'today' : future ? 'future' : '';
+    const detail = `${date.toLocaleDateString([], { weekday: 'long' })}: ${Math.round(share * 100)}% (${count} request${count === 1 ? '' : 's'})`;
+    column.title = detail;
+    column.setAttribute('aria-label', detail);
+    const track = document.createElement('div');
+    const bar = document.createElement('div');
+    bar.style.height = `${height * 100}%`;
+    if (count) bar.className = 'filled';
+    track.append(bar);
+    const label = document.createElement('span');
+    label.textContent = date.toLocaleDateString([], { weekday: 'short' });
+    column.append(track, label);
+    chart.append(column);
+  }
+  wrap.append(chart);
+  return wrap;
+}
+
 export function initPlanUsagePanel({ dialog, panel, refreshButton, body, report, getAccounts, getCurrentAccount }) {
   const snapshots = new Map();
   let pending = false;
   let lastFetchMs = 0;
+  let weekStats = null;
+  let weekFailed = false;
   const isVisible = () => dialog.open && !panel.hidden;
 
   function render(accounts) {
@@ -85,8 +143,28 @@ export function initPlanUsagePanel({ dialog, panel, refreshButton, body, report,
           : failed ? 'Could not load quota' : 'Quota unavailable';
       }
       row.append(status);
+      if (weekStats) {
+        row.append(renderWeekChart(accountCounts(weekStats, provider.id, account.id)));
+      } else {
+        const note = document.createElement('div');
+        note.className = 'plan-usage-meta';
+        note.textContent = weekFailed ? 'Could not load this week\'s requests' : 'Reading this week\'s requests…';
+        row.append(note);
+      }
       body.append(row);
     }
+  }
+
+  // 7 days always covers the current week.
+  async function loadWeek() {
+    try {
+      const res = await fetch('/api/stats?range=7d');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      weekStats = await res.json();
+    } catch {
+      weekFailed = true;
+    }
+    if (isVisible()) render(getAccounts());
   }
 
   async function refresh() {
@@ -97,7 +175,7 @@ export function initPlanUsagePanel({ dialog, panel, refreshButton, body, report,
     const accounts = getAccounts();
     render(accounts);
     try {
-      await Promise.all(accounts.map(async ({ provider, account, key }) => {
+      await Promise.all([loadWeek(), ...accounts.map(async ({ provider, account, key }) => {
         if (!provider.launch?.accountLimits) return;
         try {
           snapshots.set(key, { data: await fetchSubscriptionLimits(provider, account) });
@@ -105,7 +183,7 @@ export function initPlanUsagePanel({ dialog, panel, refreshButton, body, report,
           snapshots.set(key, { data: snapshots.get(key)?.data, failed: true });
         }
         if (isVisible()) render(getAccounts());
-      }));
+      })]);
     } finally {
       pending = false;
       refreshButton.disabled = false;
