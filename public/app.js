@@ -393,6 +393,8 @@ const approvalPanel = initApprovalPanel({
   gitPushModal: document.getElementById('gitPushApprovalModal'),
   gitPushCommandEl: document.getElementById('gitPushCommand'),
   gitPushErrorEl: document.getElementById('gitPushApprovalError'),
+  gitPushTitleEl: document.getElementById('gitPushApprovalTitle'),
+  gitPushMessageEl: document.getElementById('gitPushApprovalMessage'),
   gitPushAllowBtn: document.getElementById('gitPushAllowBtn'),
   gitPushBlockBtn: document.getElementById('gitPushBlockBtn'),
   detailPane,
@@ -1065,6 +1067,7 @@ const settings = initSettings({
     planUsagePanel.syncVisibility();
     refreshGitGuardMode();
     refreshPullGuard();
+    refreshCommandRules();
     if (!sessionId) return;
     refreshSettingsEffortCatalog();
     mcpPanel.refresh(); // read-only status GET, safe to re-run every open
@@ -1625,6 +1628,35 @@ gitPullGuardEl.addEventListener('change', async () => {
   gitPullGuardEl.checked = !enabled;
   showNotice('Could not change the git pull guard');
 });
+
+// One checkbox per server-wide command check, listed by the server.
+const commandRulesListEl = document.getElementById('commandRulesList');
+async function refreshCommandRules() {
+  const res = await fetch('/api/command-rules').catch(() => null);
+  if (!res?.ok) return;
+  const { rules } = await res.json();
+  commandRulesListEl.replaceChildren(...rules.map((rule) => {
+    const row = document.createElement('label');
+    row.className = 'settings-row';
+    const name = document.createElement('span');
+    name.textContent = rule.label;
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = rule.enabled;
+    box.addEventListener('change', async () => {
+      const saved = await fetch('/api/command-rules', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: rule.id, enabled: box.checked }),
+      }).catch(() => null);
+      if (saved?.ok) return;
+      box.checked = !box.checked;
+      showNotice('Could not change that command check');
+    });
+    row.append(name, box);
+    return row;
+  }));
+}
 
 function showCopyToast(x, y) {
   copyToast.style.left = `${x + 8}px`;

@@ -231,13 +231,13 @@
     <div class="modal-box">
       <header class="modal-header"><strong id="gitPushApprovalTitle">Confirm Git push</strong></header>
       <div class="modal-body">
-        <p>The AI wants to send commits to a remote repository. Review the command, then choose whether to allow this push.</p>
+        <p id="gitPushApprovalMessage"></p>
         <pre id="gitPushCommand"></pre>
         <p id="gitPushApprovalError" class="mcp-error" hidden></p>
       </div>
       <footer>
-        <button type="button" id="gitPushAllowBtn" class="btn btn-primary">Allow this push</button>
-        <button type="button" id="gitPushBlockBtn" class="btn" autofocus>Block this push</button>
+        <button type="button" id="gitPushAllowBtn" class="btn btn-primary">Allow</button>
+        <button type="button" id="gitPushBlockBtn" class="btn" autofocus>Block</button>
       </footer>
     </div>
   </dialog>
@@ -392,6 +392,8 @@
             <input type="checkbox" id="gitPullGuardBtn" />
             <span class="hint" title="Blocks git pull and git fetch without --no-recurse-submodules. Cockpit stores this setting on the server for all sessions, projects and providers. On by default. Codex and Grok commands are checked when they ask Cockpit to approve them.">?</span>
           </label>
+          <div class="settings-section-header"><strong>Command checks</strong></div>
+          <div id="commandRulesList"></div>
         </div>
 
         <div class="settings-tab-panel" data-settings-tab-panel="project" role="tabpanel">

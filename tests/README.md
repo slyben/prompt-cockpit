@@ -513,3 +513,9 @@ Git pull guard (`src/git-pull-guard.js`): `git-pull-guard.test.mjs` covers
 command recognition, the Claude hook and the server-wide switch. The Codex and
 Grok wiring, the popup and the settings checkbox are hand-verified only. The
 check reads command text, so scripts and aliases can get past it.
+
+Command checks (`src/command-rules.js`): `command-rules.test.mjs` covers
+recognition, the server-wide switches and the Claude hooks. The Codex and Grok
+wiring, the dialog and the settings checkboxes are hand-verified only. Codex and
+Grok only see commands they ask permission for, and do not report background
+runs, so a backgrounded sleep sent for approval there is blocked too.

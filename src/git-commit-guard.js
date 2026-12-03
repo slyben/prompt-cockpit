@@ -98,7 +98,7 @@ export function commandHasGitCommit(command) {
   return typeof command === 'string' && GIT_COMMIT_RE.test(command);
 }
 
-function shellWords(text) {
+export function shellWords(text) {
   const words = [];
   let word = '';
   let quote = null;

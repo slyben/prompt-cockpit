@@ -5,12 +5,12 @@ import { query } from '@anthropic-ai/claude-agent-sdk';
 import { AUTO_ALLOW_MODES } from './permissions.js';
 import {
   readGitGuardSettings,
-  commandHasGitPush,
   commandTripsGuard,
   validateCommitCommand,
 } from './git-commit-guard.js';
 import { createResultEpochTracker } from './result-epoch.js';
 import { rootFolderGuard } from './root-folder-guard.js';
+import { commandDenial, commandConfirmation } from './command-rules.js';
 import { pullGuardDenial, blockedCommandMessage } from './git-pull-guard.js';
 import { claudeSubscriptionEnv } from './claude-subscriptions.js';
 import { createCockpitToolsServer, COCKPIT_TOOLS_SERVER } from './cockpit-tools.js';
@@ -305,21 +305,26 @@ export function startSession({ cwd, additionalDirectories, resume, model, effort
             hooks: [
               async (hookInput) => {
                 const command = hookInput.tool_input?.command;
-                const denial = await pullGuardDenial(command);
+                const pull = await pullGuardDenial(command);
+                const denial = pull || await commandDenial(command, { background: hookInput.tool_input?.run_in_background });
                 if (!denial) return { continue: true };
-                onMessage(blockedCommandMessage(command, denial));
+                const notice = blockedCommandMessage(command, denial);
+                if (!pull) delete notice.cockpit_popup; // routine blocks stay in the transcript
+                onMessage(notice);
                 return { continue: true, hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: denial } };
               },
             ],
           },
           {
-            matcher: 'Bash',
+            matcher: 'Bash|PowerShell',
             hooks: [
               async (hookInput) => {
                 const command = hookInput.tool_input?.command;
                 const rootDenial = await rootFolderGuard(command, hookInput.cwd || cwd);
                 if (rootDenial) return { continue: true, hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: rootDenial } };
-                if (commandHasGitPush(command)) {
+                const confirmation = await commandConfirmation(command, hookInput.cwd || cwd, { background: hookInput.tool_input?.run_in_background });
+                if (confirmation) {
+                  const { denial: refusal, ...prompt } = confirmation;
                   const requestId = randomUUID();
                   const allowPush = await new Promise((resolve) => {
                     if (!onApprovalRequest) {
@@ -331,9 +336,7 @@ export function startSession({ cwd, additionalDirectories, resume, model, effort
                       onApprovalRequest({
                         requestId,
                         approvalKind: 'git-push',
-                        toolName: 'GitPush',
-                        displayName: 'Git push',
-                        title: 'Review this Git push',
+                        ...prompt,
                         input: { command, cwd },
                       });
                     } catch {
@@ -347,7 +350,7 @@ export function startSession({ cwd, additionalDirectories, resume, model, effort
                       hookSpecificOutput: {
                         hookEventName: 'PreToolUse',
                         permissionDecision: 'deny',
-                        permissionDecisionReason: 'The Git push was blocked in Cockpit.',
+                        permissionDecisionReason: refusal,
                       },
                     };
                   }

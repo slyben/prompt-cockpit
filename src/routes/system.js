@@ -17,8 +17,28 @@ import { resolveClaudeSubscription } from '../claude-subscriptions.js';
 import { updateChecker, UPDATE_CHECK_TOOLS } from '../update-check.js';
 import { readGitGuardSettings, readGitGuardSettingsState, setGitGuardSettings, GIT_GUARD_MODES } from '../git-commit-guard.js';
 import { readPullGuardEnabled, setPullGuardEnabled } from '../git-pull-guard.js';
+import { listCommandRules, setCommandRuleEnabled } from '../command-rules.js';
 
 export function registerSystemRoutes(router) {
+  router.get('/api/command-rules', async (req, res) => {
+    try {
+      return respondJson(res, 200, { rules: await listCommandRules() });
+    } catch (err) {
+      return respondJson(res, 500, { error: String(err.message || err) });
+    }
+  });
+
+  router.post('/api/command-rules', async (req, res) => {
+    try {
+      const { id, enabled } = await readJsonBody(req);
+      if (typeof enabled !== 'boolean') return respondJson(res, 400, { error: 'enabled must be a boolean' });
+      await setCommandRuleEnabled(id, enabled);
+      return respondJson(res, 200, { id, enabled });
+    } catch (err) {
+      return respondJson(res, 500, { error: String(err.message || err) });
+    }
+  });
+
   router.get('/api/pull-guard', async (req, res) => {
     try {
       return respondJson(res, 200, { enabled: await readPullGuardEnabled() });

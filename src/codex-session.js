@@ -7,8 +7,9 @@ import { randomUUID } from 'node:crypto';
 import { getCodexAppServerManager } from './codex-app-server.js';
 import { codexNotificationToMessages } from './codex-messages.js';
 import { createResultEpochTracker } from './result-epoch.js';
-import { commandHasGitPush, evaluateGitGuardCommand, guardDeniedMessage, shellCommandFromToolInput } from './git-commit-guard.js';
+import { evaluateGitGuardCommand, guardDeniedMessage, shellCommandFromToolInput } from './git-commit-guard.js';
 import { rootFolderGuard } from './root-folder-guard.js';
+import { commandDenial, commandConfirmation } from './command-rules.js';
 import { pullGuardDenial, blockedCommandMessage } from './git-pull-guard.js';
 
 function unsupported(name) {
@@ -421,8 +422,19 @@ export function startCodexSession({
           }
           return { handled: true, result: legacyApproval ? { decision: 'denied' } : { decision: 'decline' } };
         }
+        const blocked = await commandDenial(command);
+        if (blocked) {
+          onMessage({ ...guardDeniedMessage(threadId, blocked), decision_reason: blocked });
+          const turnId = params.turnId || activeTurnId;
+          if (turnId) {
+            try { await manager.request('turn/steer', { threadId, expectedTurnId: turnId, input: [{ type: 'text', text: blocked }] }, { timeoutMs: 2000 }); } catch { /* Still deny if steering fails. */ }
+          }
+          return { handled: true, result: legacyApproval ? { decision: 'denied' } : { decision: 'decline' } };
+        }
         let gitPushApproved = false;
-        if (commandHasGitPush(command)) {
+        const confirmation = await commandConfirmation(command, typeof params.cwd === 'string' ? params.cwd : cwd);
+        if (confirmation) {
+          const { denial: _refusal, ...prompt } = confirmation;
           if (!onApprovalRequest) {
             return {
               handled: true,
@@ -434,14 +446,12 @@ export function startCodexSession({
             pendingApprovals.set(id, {
               resolve,
               kind: legacyApproval ? 'legacyDecision' : 'gitPush',
-              toolName: 'GitPush',
+              toolName: prompt.toolName,
             });
             onApprovalRequest({
               requestId: id,
               approvalKind: 'git-push',
-              toolName: 'GitPush',
-              displayName: 'Git push',
-              title: 'Review this Git push',
+              ...prompt,
               input: { command, cwd: typeof params.cwd === 'string' ? params.cwd : cwd },
             });
           });

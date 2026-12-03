@@ -6,9 +6,10 @@ import { spawnGrokAgent, killGrokProcess } from './grok-acp.js';
 import { grokBillingToPanel } from './grok-rate-limits.js';
 import { acpUpdateToMessages, turnResultMessage, pickPermissionOption, grokPermissionAction } from './grok-messages.js';
 import { createGrokExtensions } from './grok-extensions.js';
-import { commandHasGitPush, evaluateGitGuardCommand, guardDeniedMessage, shellCommandFromToolInput } from './git-commit-guard.js';
+import { evaluateGitGuardCommand, guardDeniedMessage, shellCommandFromToolInput } from './git-commit-guard.js';
 import { createResultEpochTracker } from './result-epoch.js';
 import { rootFolderGuard } from './root-folder-guard.js';
+import { commandDenial, commandConfirmation } from './command-rules.js';
 import { pullGuardDenial, blockedCommandMessage } from './git-pull-guard.js';
 
 // Read at load rather than hardcoded: a "keep in sync" comment here drifted
@@ -263,27 +264,17 @@ export function startGrokSession({
         return { outcome: optionId ? { outcome: 'selected', optionId } : { outcome: 'cancelled' } };
       }
     }
+    const blocked = commandTool && command ? await commandDenial(command) : null;
+    if (blocked) {
+      onMessage({ ...guardDeniedMessage(sessionId, blocked), decision_reason: blocked });
+      const optionId = pickPermissionOption(options, false);
+      return { outcome: optionId ? { outcome: 'selected', optionId } : { outcome: 'cancelled' } };
+    }
     const pullDenial = commandTool && command ? await pullGuardDenial(command) : null;
     if (pullDenial) {
       onMessage({ ...blockedCommandMessage(command, pullDenial), session_id: sessionId });
       const optionId = pickPermissionOption(options, false);
       return { outcome: optionId ? { outcome: 'selected', optionId } : { outcome: 'cancelled' } };
-    }
-    if (commandTool && command && commandHasGitPush(command)) {
-      if (!onApprovalRequest) return { outcome: { outcome: 'cancelled' } };
-      return new Promise((resolve) => {
-        approvalSeq += 1;
-        const requestId = toolCall.toolCallId || `git-push-${approvalSeq}`;
-        pendingApprovals.set(requestId, { resolve, options });
-        onApprovalRequest({
-          requestId,
-          approvalKind: 'git-push',
-          toolName: 'GitPush',
-          displayName: 'Git push',
-          title: 'Review this Git push',
-          input: { command, cwd: toolCall.rawInput?.cwd || cwd },
-        });
-      });
     }
     if (commandTool && command) {
       let guardResult;
@@ -298,6 +289,22 @@ export function startGrokSession({
         const optionId = pickPermissionOption(options, false);
         return { outcome: optionId ? { outcome: 'selected', optionId } : { outcome: 'cancelled' } };
       }
+    }
+    const confirmation = commandTool && command ? await commandConfirmation(command, toolCall.rawInput?.cwd || cwd) : null;
+    if (confirmation) {
+      if (!onApprovalRequest) return { outcome: { outcome: 'cancelled' } };
+      const { denial: _refusal, ...prompt } = confirmation;
+      return new Promise((resolve) => {
+        approvalSeq += 1;
+        const requestId = toolCall.toolCallId || `git-push-${approvalSeq}`;
+        pendingApprovals.set(requestId, { resolve, options });
+        onApprovalRequest({
+          requestId,
+          approvalKind: 'git-push',
+          ...prompt,
+          input: { command, cwd: toolCall.rawInput?.cwd || cwd },
+        });
+      });
     }
     const action = grokPermissionAction(currentMode, toolCall);
     if (action === 'allow' || action === 'deny') {

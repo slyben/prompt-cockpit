@@ -187,7 +187,7 @@ test('Claude commit guard rejects a commit message outside the scoped format', a
     }),
   });
   const options = getOptions();
-  const bashHook = options.hooks.PreToolUse.find((entry) => entry.matcher === 'Bash').hooks[0];
+  const bashHook = options.hooks.PreToolUse.filter((entry) => entry.matcher === 'Bash|PowerShell').at(-1).hooks[0];
   const direct = await bashHook({ tool_input: { command: 'git commit -m "fix"' } });
   assert.equal(direct.hookSpecificOutput.permissionDecision, 'deny');
   assert.match(direct.hookSpecificOutput.permissionDecisionReason, /scoped format/);
