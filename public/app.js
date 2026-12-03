@@ -1,6 +1,6 @@
 // Launcher (cwd picker + resume list), websocket wiring, and the core five
 // features' client-side glue. Rendering lives in stream-view.js, input in
-// compose.js/file-picker.js, modals in dir-browser.js/diff-view.js.
+// compose.js/file-picker.js and the directory picker in dir-browser.js.
 import { getOperatorToken, appendOperatorQuery, initOperatorGate } from '/operator-auth.js';
 import { renderMessage, resetStreamView, prependHistory, isScrolledToBottom, setAutoCollapsePreviousGroup } from '/stream-view.js';
 import { initCompose } from '/compose.js';
@@ -10,7 +10,6 @@ import { initCommandPicker } from '/command-picker.js';
 import { initAskPicker } from '/ask-picker.js';
 import { initModelPicker } from '/model-picker.js';
 import { initDirBrowser } from '/dir-browser.js';
-import { initDiffView } from '/diff-view.js';
 import { initTabChrome } from '/tab-chrome.js';
 import { initStatsPanel } from '/stats-panel.js';
 import { initSubscriptionLimits } from '/subscription-limits.js';
@@ -138,6 +137,7 @@ const detailPane = initDetailPane({
   onWidthChange: (width) => patchSettings({ detailPaneWidth: width }),
   tasksToggleBtn: taskPanelToggleBtn,
   getSubscription: () => currentSubscription,
+  onAddDiffToPrompt: (text) => compose.appendText(text),
   loadDiff: async (mode) => {
     if (!sessionId) return { diff: '', error: 'no live session' };
     const res = await fetch(`/api/sessions/${sessionId}/diff?mode=${encodeURIComponent(mode)}`, { headers: { authorization: `Bearer ${sessionToken}` } });
@@ -801,12 +801,11 @@ const dirBrowser = initDirBrowser({
 });
 browseBtn.addEventListener('click', () => dirBrowser.open(cwdInput.value));
 
-const diffView = initDiffView({
-  modal: document.getElementById('diffModal'),
-  body: document.getElementById('diffBody'),
-  closeButton: document.getElementById('diffCloseBtn'),
+diffBtn.addEventListener('click', () => {
+  if (!sessionId) return;
+  if (!settings.isDetailPaneEnabled()) settings.setDetailPaneEnabled(true);
+  detailPane.showWorkspaceDiff();
 });
-diffBtn.addEventListener('click', () => sessionId && diffView.open(sessionId, sessionToken));
 
 // Agents roster: expand/collapse in place, list built once from the
 // already-fetched availableAgents (connect() above) - no round trip on

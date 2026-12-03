@@ -191,22 +191,13 @@
   }
   #dirList button:hover { background: var(--bg); }
 
-  #diffBody {
-    font-family: var(--mono-font);
-    font-size: 0.75rem;
-    white-space: pre-wrap;
-    word-break: break-all;
-  }
   .diff-add { color: var(--ok); }
   .diff-del { color: var(--error); }
   .diff-hunk { color: var(--accent); }
   .diff-meta { color: var(--muted); }
   .diff-summary { color: var(--muted); font-style: italic; margin: 2px 0 4px; }
 
-  /* Terminal-style block-highlighted diff rows (Edit/MultiEdit tool payload) -
-     gutter + marker + text so the whole row can be background-tinted, not
-     just the text colored. Scoped under .diff-row so it doesn't touch the
-     plain-text .diff-add/.diff-del divs the #diffBody git-diff modal uses. */
+  /* The gutter, marker and text share a row background. */
   .diff-row { display: flex; font-family: var(--mono-font); font-size: 0.8125rem; }
   .diff-row .diff-gutter {
     flex: 0 0 auto;
