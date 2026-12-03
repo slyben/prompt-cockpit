@@ -1664,9 +1664,19 @@ exportBtn.addEventListener('click', () => {
 // the first request lands would just re-send the same no-op.
 let interruptInFlight = false;
 
+// Stop discards prompts still waiting in the queue; hand their text back. The
+// compose box belongs to whichever session is shown, so only while unchanged.
+async function recoverDroppedPrompts(res, forSessionId) {
+  const { dropped } = await res.json().catch(() => ({}));
+  if (!dropped?.length || sessionId !== forSessionId) return;
+  compose.appendText(dropped.join('\n\n'));
+  showNotice(dropped.length === 1 ? 'Dropped prompt recovered' : `${dropped.length} dropped prompts recovered`);
+}
+
 async function interruptTurn() {
   if (!sessionId || interruptInFlight) return;
   interruptInFlight = true;
+  const forSessionId = sessionId;
   try {
     const res = await fetch(`/api/sessions/${sessionId}/interrupt`, {
       method: 'POST',
@@ -1675,6 +1685,8 @@ async function interruptTurn() {
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       console.error(`interrupt failed: ${err.error || res.statusText}`);
+    } else {
+      await recoverDroppedPrompts(res, forSessionId);
     }
   } catch (err) {
     console.error('interrupt failed:', err);
@@ -1693,6 +1705,7 @@ let forceIdleInFlight = false;
 async function forceIdleSession() {
   if (!sessionId || forceIdleInFlight) return;
   forceIdleInFlight = true;
+  const forSessionId = sessionId;
   try {
     const res = await fetch(`/api/sessions/${sessionId}/force-idle`, {
       method: 'POST',
@@ -1701,6 +1714,8 @@ async function forceIdleSession() {
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       console.error(`force-idle failed: ${err.error || res.statusText}`);
+    } else {
+      await recoverDroppedPrompts(res, forSessionId);
     }
   } catch (err) {
     console.error('force-idle failed:', err);

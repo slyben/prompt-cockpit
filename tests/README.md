@@ -293,8 +293,10 @@ denies a call such as a dangerous `rm` without ever asking an SDK host, so
 Cockpit has the model re-issue it and evaluates that one call in `default`
 mode, where it is an ordinary untimed ask. `session.test.mjs` covers the
 hook and `canUseTool` wiring with a fake handle, including that safety-check
-asks (including ones nested in a compound command) are never auto-allowed
-and that retry notes are capped per turn. **Hand-verified only** (CLI 2.1.335, relies on
+asks (including ones nested in a compound command) are never auto-allowed,
+that retry notes are capped per turn, and that Stop/force-idle return dropped
+queued prompts (the browser putting them back in the compose box is
+hand-verified only). **Hand-verified only** (CLI 2.1.335, relies on
 undocumented behavior, so re-check on SDK bumps): that the refusal arrives as
 `permission_denied` with `decision_reason_type: "safetyCheck"`, that
 `PostToolBatch` fires after it, and that a mode switch inside `PreToolUse`

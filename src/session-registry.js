@@ -542,12 +542,23 @@ export async function setPermissionMode(id, mode) {
 // session.js's interrupt() also drains the local input queue, but can't
 // notify a delegation origin (the provider layer knows nothing about
 // delegation) - so snapshot the about-to-be-dropped ids and fail their tags.
+// Resolves to the text of the discarded prompts, so the caller can recover it.
 export async function interruptTurn(id) {
-  return queryPassthrough(id, async (row) => {
-    const queuedIds = row.handle.listQueue().map((e) => e.id);
+  let dropped = [];
+  await queryPassthrough(id, async (row) => {
+    const queued = row.handle.listQueue();
+    dropped = recoverableTexts(row, queued);
     await row.handle.interrupt();
-    for (const queueId of queuedIds) failDroppedTurn(row, queueId);
+    for (const { id: queueId } of queued) failDroppedTurn(row, queueId);
   });
+  return dropped;
+}
+
+// Prompts the operator typed that are about to be discarded unsent. Delegated
+// ones are left out: their origin session is told instead. Call before the
+// tags are claimed.
+function recoverableTexts(row, queued) {
+  return queued.filter((e) => !row.handle.turns?.peekTag(e.id)).map((e) => e.text);
 }
 
 // Manual last-resort recovery for "pendingTurnsCount never reaches 0" -
@@ -557,9 +568,11 @@ export async function interruptTurn(id) {
 export async function forceIdle(id) {
   const row = sessions.get(id);
   if (!row) throw new Error(`unknown session: ${id}`);
+  const dropped = recoverableTexts(row, row.handle.listQueue());
   delegation.failPendingDelegations(row, 'session was manually unstuck (force-idle) before this delegation replied');
   row.handle.forceIdle();
   broadcastSummary(id);
+  return dropped;
 }
 
 // Same shape as setPermissionMode above, for the CLI's own /model - one
