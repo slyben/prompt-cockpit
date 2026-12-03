@@ -223,10 +223,12 @@ export function initSettings({
     });
   }
 
-  cogButton.addEventListener('click', () => {
+  function open(tab) {
     if (!modal.open) modal.showModal();
+    if (tab) tabButtons.find((button) => button.dataset.settingsTab === tab)?.click();
     if (onOpen) onOpen();
-  });
+  }
+  cogButton.addEventListener('click', () => open());
   closeButton.addEventListener('click', close);
   modal.addEventListener('click', (e) => { if (e.target === modal) close(); });
   enableModalDrag(modal);
@@ -317,6 +319,7 @@ export function initSettings({
   }
 
   return {
+    open,
     getCustomFolders: () => settings.customFolders,
     isTurnChartEnabled: () => settings.turnChartEnabled,
     setTurnChartEnabled,

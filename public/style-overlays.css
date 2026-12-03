@@ -197,6 +197,28 @@
   .diff-meta { color: var(--muted); }
   .diff-summary { color: var(--muted); font-style: italic; margin: 2px 0 4px; }
 
+  #sessionStatsDetails {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px 16px;
+    margin: 0;
+  }
+  #sessionStatsDetails dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+  .plan-usage-row { display: grid; gap: 6px; padding: 12px 0; }
+  .plan-usage-row + .plan-usage-row { border-top: 1px solid var(--border); }
+  .plan-usage-row h3 { margin: 0; font-size: 1rem; }
+  .plan-usage-meta { color: var(--muted); font-size: 0.8rem; }
+  .plan-usage-windows {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+    gap: 8px 16px;
+    font-variant-numeric: tabular-nums;
+  }
+  .plan-usage-windows progress { display: block; width: 100%; height: 8px; margin: 4px 0; accent-color: var(--accent); }
+  #planUsageClaudeDetails { border-top: 1px solid var(--border); padding-top: 10px; }
+  #planUsageClaudeDetails summary { cursor: pointer; }
+  #planUsageClaudeReport .stats-section { margin-top: 8px; }
+
   /* The gutter, marker and text share a row background. */
   .diff-row { display: flex; font-family: var(--mono-font); font-size: 0.8125rem; }
   .diff-row .diff-gutter {

@@ -13,6 +13,7 @@ import { initDirBrowser } from '/dir-browser.js';
 import { initTabChrome } from '/tab-chrome.js';
 import { initStatsPanel } from '/stats-panel.js';
 import { initSubscriptionLimits } from '/subscription-limits.js';
+import { initPlanUsagePanel } from '/plan-usage-panel.js';
 import { initHistoryPane } from '/history-pane.js';
 import { initMcpPanel } from '/mcp-panel.js';
 import { initPluginPanel } from '/plugin-panel.js';
@@ -109,7 +110,24 @@ const taskPanelToggleBtn = document.getElementById('taskPanelToggleBtn');
 const detailPaneToggleBtn = document.getElementById('detailPaneToggleBtn');
 const copyToast = document.getElementById('copyToast');
 const noticeToast = document.getElementById('noticeToast');
-const statsPanel = initStatsPanel({ el: document.getElementById('statsPanel') });
+const statsPanel = initStatsPanel({
+  el: document.getElementById('statsPanel'),
+  dialog: document.getElementById('sessionStatsModal'),
+  details: document.getElementById('sessionStatsDetails'),
+  chartButton: document.getElementById('sessionStatsChartBtn'),
+  showChart: () => settings.setTurnChartEnabled(true),
+});
+const planUsagePanel = initPlanUsagePanel({
+  dialog: document.getElementById('settingsModal'),
+  panel: document.getElementById('settingsPlanUsage'),
+  refreshButton: document.getElementById('planUsageRefreshBtn'),
+  body: document.getElementById('planUsageBody'),
+  report: document.getElementById('planUsageClaudeReport'),
+  getAccounts: () => providerCatalog.list().flatMap((provider) => targetAccounts(provider.id).map((account) => ({
+    provider, account, key: targetValue(provider.id, account.id),
+  }))),
+  getCurrentAccount: () => sessionId ? targetValue(currentProvider, currentSubscription) : null,
+});
 
 // Metric/exclude-cache-miss picks persist across reloads - read before
 // initTurnChart() runs since that call rebuilds metricSelect's <option>s
@@ -781,10 +799,14 @@ const pluginPanel = initPluginPanel({
 // click (a real transcript scan, not a cheap status GET) rather than on
 // every modal open.
 const globalStatsPanel = initGlobalStatsPanel({
-  bodyEl: document.getElementById('statsBody'),
+  statusEl: document.getElementById('statsStatus'),
   rangeSelect: document.getElementById('statsRangeBtn'),
   refreshButton: document.getElementById('statsRefreshBtn'),
-  getSubscriptions: () => launchConfig('claude').subscriptions || [],
+  viewButtons: document.querySelectorAll('[data-stats-view]'),
+  sections: {
+    activity: document.getElementById('statsActivity'),
+    cost: document.getElementById('statsCost'),
+  },
 });
 document.querySelector('[data-settings-tab="stats"]')?.addEventListener('click', () => globalStatsPanel.ensureLoaded());
 
@@ -1045,6 +1067,7 @@ const settings = initSettings({
   // Git guard is server-wide and can be opened without a session. The other
   // controls still need the live row.
   onOpen: () => {
+    planUsagePanel.syncVisibility();
     refreshGitGuardMode();
     if (!sessionId) return;
     refreshSettingsEffortCatalog();
@@ -1060,6 +1083,10 @@ const settings = initSettings({
     refreshHandshakeStatus();
   },
 });
+for (const tab of document.querySelectorAll('[data-settings-tab]')) {
+  tab.addEventListener('click', planUsagePanel.syncVisibility);
+}
+document.getElementById('planUsageBtn').addEventListener('click', () => settings.open('plan-usage'));
 
 // Git commit guard is server-wide. Handshake and permission-rule controls
 // remain session/project scoped. Rendering lives in session-controls-panel.js.
@@ -2246,6 +2273,7 @@ async function applyAvailableProviders() {
     if (!providers.length) return;
     providerCatalog = catalog;
     fillStartTargets();
+    planUsagePanel.refresh();
     if (document.body.dataset.screen === 'launcher') refreshTargetLimits();
     fillStartModels();
     fillStartEffort();
@@ -2628,7 +2656,7 @@ function connect(id, token, { reconnect = false } = {}) {
     } else if (payload.type === 'cockpit:approval-resolved') {
       approvalPanel.remove(payload.requestId);
     } else if (payload.type === 'cockpit:usage') {
-      statsPanel.update(payload.usage, payload.context, payload.rateLimits);
+      statsPanel.update(payload.usage, payload.context);
       // context.autoCompact comes from src/context-usage.js server-side:
       // the SDK's real threshold when it's confirmed plausible, else the
       // same 80% fallback this used to hardcode. warnPercent/source drive

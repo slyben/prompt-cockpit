@@ -42,6 +42,7 @@
     <button type="button" id="diffBtn" class="btn session-chrome" title="View uncommitted changes in the workspace">Diff</button>
     <button type="button" id="sessionCountBtn" class="btn" title="All sessions on this server">… sessions</button>
     <button type="button" id="newSessionTabBtn" class="btn" title="Open a new tab to start another session">+ New tab</button>
+    <button type="button" id="planUsageBtn" class="btn" aria-haspopup="dialog" aria-controls="settingsModal">Plan usage</button>
     <button type="button" id="settingsBtn" class="btn session-chrome" title="Settings" aria-label="Settings">⚙</button>
   </header>
   <form id="operatorGate" hidden>
@@ -205,7 +206,7 @@
       <select id="chainMenuSelect"></select>
       <button type="button" id="chainGoBtn" class="btn" title="Start the new session in this folder and send it a summary of this one">Chain</button>
     </span>
-    <span id="statsPanel" hidden></span>
+    <button type="button" id="statsPanel" class="btn session-chrome" aria-haspopup="dialog" aria-controls="sessionStatsModal" title="Open session stats" hidden></button>
   </div>
   <form id="compose" class="session-chrome">
     <div id="composeResizeHandle" title="Drag to resize"></div>
@@ -265,6 +266,17 @@
       <footer>
         <button type="button" id="dirCancelBtn" class="btn" title="Cancel folder selection">Cancel</button>
         <button type="button" id="dirSelectBtn" class="btn btn-primary" title="Use this folder as the session's working directory">Select this folder</button>
+      </footer>
+    </div>
+  </dialog>
+
+  <dialog id="sessionStatsModal" class="modal" aria-labelledby="sessionStatsTitle">
+    <div class="modal-box">
+      <header class="modal-header"><strong id="sessionStatsTitle">Session stats</strong></header>
+      <div class="modal-body"><dl id="sessionStatsDetails"></dl></div>
+      <footer>
+        <button type="button" id="sessionStatsChartBtn" class="btn">Show per-turn chart</button>
+        <form method="dialog"><button class="btn">Close</button></form>
       </footer>
     </div>
   </dialog>
@@ -352,6 +364,7 @@
           <button type="button" class="settings-tab" data-settings-tab="mcp" role="tab" aria-selected="false" title="MCP server settings">MCP</button>
           <button type="button" class="settings-tab" data-settings-tab="plugins" role="tab" aria-selected="false" title="Plugin settings">Plugins</button>
           <button type="button" class="settings-tab" data-settings-tab="stats" role="tab" aria-selected="false" title="Local usage stats across Claude, Grok, and Codex sessions">Stats</button>
+          <button type="button" id="settingsPlanUsageTab" class="settings-tab" data-settings-tab="plan-usage" role="tab" aria-selected="false" aria-controls="settingsPlanUsage">Plan usage</button>
         </div>
 
         <div class="settings-tab-content">
@@ -609,7 +622,7 @@
         <div class="settings-tab-panel" data-settings-tab-panel="stats" role="tabpanel" hidden>
           <div class="settings-section">
             <div class="settings-section-header">
-              <strong>Usage stats</strong>
+              <strong>Usage history</strong>
               <span class="settings-toolbar">
                 <label class="visually-hidden" for="statsRangeBtn">Time range</label>
                 <select id="statsRangeBtn" title="Time range">
@@ -620,8 +633,27 @@
                 <button type="button" id="statsRefreshBtn" class="btn" title="Re-scan local session transcripts">Refresh</button>
               </span>
             </div>
-            <p class="mcp-note">Computed live from local session transcripts: Claude (<code>~/.claude/projects</code>), Grok (<code>~/.grok/sessions</code>), and Codex (<code>~/.codex/sessions</code>). Not the CLI's own <code>/stats</code> cache - always fresh, but only as deep as whatever files have not been pruned. Codex's thread list remains a fallback for activity whose rollout file is unavailable.</p>
-            <div id="statsBody"></div>
+            <div class="stats-view-switch" role="group" aria-label="Usage history view">
+              <button type="button" class="btn" data-stats-view="activity" aria-controls="statsActivity" aria-pressed="true">Activity</button>
+              <button type="button" class="btn" data-stats-view="cost" aria-controls="statsCost" aria-pressed="false">Cost by model</button>
+            </div>
+            <p class="mcp-note">Based on local Claude, Grok, and Codex session files. Codex can include thread activity when token records are unavailable.</p>
+            <p id="statsStatus" role="status" hidden></p>
+            <section id="statsActivity" aria-label="Activity"></section>
+            <section id="statsCost" aria-label="Cost by model" hidden></section>
+          </div>
+        </div>
+        <div id="settingsPlanUsage" class="settings-tab-panel" data-settings-tab-panel="plan-usage" role="tabpanel" aria-labelledby="settingsPlanUsageTab" hidden>
+          <div class="settings-section">
+            <div class="settings-section-header">
+              <strong>Account quotas</strong>
+              <button type="button" id="planUsageRefreshBtn" class="btn">Refresh</button>
+            </div>
+            <div id="planUsageBody"></div>
+            <details id="planUsageClaudeDetails">
+              <summary>Claude usage report</summary>
+              <div id="planUsageClaudeReport"></div>
+            </details>
           </div>
         </div>
         </div>

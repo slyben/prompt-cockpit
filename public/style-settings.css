@@ -151,7 +151,10 @@
   .stats-provider-grok { color: var(--stats-grok); }
   .stats-provider-codex { color: var(--stats-codex); }
   .stats-week-cost { display: flex; flex-direction: column; gap: 4px; }
-  .stats-overview { display: flex; flex-direction: column; gap: 4px; margin-top: 16px; }
+  .stats-overview { margin-top: 16px; }
+  .stats-overview summary { cursor: pointer; margin-bottom: 6px; }
+  .stats-view-switch { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+  .stats-view-switch .btn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
   .stats-section { margin-top: 20px; }
   .stats-token-usage > strong { font-size: 0.8125rem; }
   .stats-token-usage svg { display: block; width: 100%; margin: 6px 0; }
