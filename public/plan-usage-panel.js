@@ -1,14 +1,30 @@
 import { fetchSubscriptionLimits } from './subscription-limits.js';
 
-const REFRESH_MS = 60_000;
+// Quotas are re-read slowly; the countdowns are redrawn from loaded data in between.
+const FETCH_MS = 5 * 60_000;
+const REDRAW_MS = 60_000;
 const WINDOWS = [
   ['five_hour', '5h', '5-hour'],
   ['seven_day', '7d', 'Weekly'],
 ];
 
+// Loose countdown, always rounded up: days, then hours, then 5-minute steps.
+export function formatResetCountdown(ms) {
+  if (ms <= 0) return 'due now';
+  if (ms >= 86_400_000) {
+    const days = Math.ceil(ms / 86_400_000);
+    return `in ${days} day${days === 1 ? '' : 's'}`;
+  }
+  const minutes = Math.ceil(ms / 300_000) * 5;
+  if (ms < 3_600_000 && minutes < 60) return `in less than ${minutes} minutes`;
+  const hours = Math.ceil(ms / 3_600_000);
+  return `in less than ${hours} hour${hours === 1 ? '' : 's'}`;
+}
+
 export function initPlanUsagePanel({ dialog, panel, refreshButton, body, report, getAccounts, getCurrentAccount }) {
   const snapshots = new Map();
   let pending = false;
+  let lastFetchMs = 0;
   const isVisible = () => dialog.open && !panel.hidden;
 
   function render(accounts) {
@@ -48,7 +64,7 @@ export function initPlanUsagePanel({ dialog, panel, refreshButton, body, report,
         reset.className = 'plan-usage-meta';
         const resetAt = quota.resets_at && new Date(quota.resets_at);
         reset.textContent = resetAt && Number.isFinite(resetAt.getTime())
-          ? `Resets ${resetAt.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`
+          ? `Resets ${resetAt.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} (${formatResetCountdown(resetAt.getTime() - Date.now())})`
           : 'Reset time unavailable';
         card.append(caption, meter, reset);
         windows.append(card);
@@ -58,7 +74,7 @@ export function initPlanUsagePanel({ dialog, panel, refreshButton, body, report,
       if (windows.childElementCount) {
         row.append(windows);
         const checkedAt = Number.isFinite(data.fetchedAtMs) ? new Date(data.fetchedAtMs) : null;
-        const stale = Boolean(checkedAt && Date.now() - data.fetchedAtMs > REFRESH_MS);
+        const stale = Boolean(checkedAt && Date.now() - data.fetchedAtMs > FETCH_MS + REDRAW_MS);
         status.textContent = [
           checkedAt ? `Checked ${checkedAt.toLocaleString()}` : 'Check time unavailable',
           failed ? 'Refresh failed' : stale ? 'Showing last available reading' : '',
@@ -76,6 +92,7 @@ export function initPlanUsagePanel({ dialog, panel, refreshButton, body, report,
   async function refresh() {
     if (!isVisible() || pending) return;
     pending = true;
+    lastFetchMs = Date.now();
     refreshButton.disabled = true;
     const accounts = getAccounts();
     render(accounts);
@@ -107,8 +124,15 @@ export function initPlanUsagePanel({ dialog, panel, refreshButton, body, report,
     const claudeAccounts = getAccounts().filter(({ provider }) => provider.id === 'claude').map(({ account }) => account);
     report.parentElement.hidden = !claudeAccounts.length;
     report.replaceChildren(...(claudeAccounts.length ? [renderClaudeUsageReport(claudeAccounts)] : []));
-    timer = setInterval(() => { if (!document.hidden) refresh(); }, REFRESH_MS);
+    timer = setInterval(tick, REDRAW_MS);
     refresh();
+  }
+
+  function tick() {
+    if (document.hidden) return;
+    // Half a tick of slack so timer jitter doesn't push a read to the next tick.
+    if (Date.now() - lastFetchMs >= FETCH_MS - REDRAW_MS / 2) refresh();
+    else if (isVisible()) render(getAccounts());
   }
   refreshButton.addEventListener('click', refresh);
   dialog.addEventListener('close', syncVisibility);
