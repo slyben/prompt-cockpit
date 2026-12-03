@@ -60,6 +60,7 @@ test('checks are server-wide, on by default except the drive search, and switcha
   await isolateSettings(t);
   const off = (await listCommandRules()).filter((rule) => !rule.enabled).map((rule) => rule.id);
   assert.deepEqual(off, ['drive-scan']);
+  assert.ok((await listCommandRules()).every((rule) => rule.help));
   assert.equal(await commandDenial('find / -name x'), null);
   await setCommandRuleEnabled('drive-scan', true);
   assert.doesNotMatch(await commandDenial('find / -name x'), /ffind/);

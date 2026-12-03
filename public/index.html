@@ -382,14 +382,14 @@
             <span class="hint" title="Cockpit stores this setting on the server for all projects and providers. It recognizes Co-Authored-By lines and common generated/created/written attribution for Claude, Codex, Grok, and other AI providers. 'git commit / gh pr' checks those command forms; 'anywhere' checks every shell command. Codex commands are checked when Codex asks Cockpit to approve them.">?</span>
           </label>
           <label class="settings-row">
-            <span>Validate scoped commit messages</span>
             <input type="checkbox" id="gitCommitMessageValidationBtn" />
+            <span>Validate scoped commit messages</span>
             <span class="hint" title="When enabled, Cockpit checks git commit messages for scope: description format with optional short bullet lines. It inspects -m and -F messages and rejects editor or stdin messages it cannot inspect. Codex commands are checked when its app-server sends a command approval request.">?</span>
           </label>
           <div id="gitGuardError" class="mcp-error" hidden></div>
           <label class="settings-row">
-            <span>Git pull guard</span>
             <input type="checkbox" id="gitPullGuardBtn" />
+            <span>Git pull guard</span>
             <span class="hint" title="Blocks git pull and git fetch without --no-recurse-submodules. Cockpit stores this setting on the server for all sessions, projects and providers. On by default. Codex and Grok commands are checked when they ask Cockpit to approve them.">?</span>
           </label>
           <div class="settings-section-header"><strong>Command checks</strong></div>

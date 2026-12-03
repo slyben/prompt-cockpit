@@ -1653,7 +1653,11 @@ async function refreshCommandRules() {
       box.checked = !box.checked;
       showNotice('Could not change that command check');
     });
-    row.append(name, box);
+    const hint = document.createElement('span');
+    hint.className = 'hint';
+    hint.textContent = '?';
+    hint.title = rule.help;
+    row.append(box, name, hint);
     return row;
   }));
 }

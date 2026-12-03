@@ -124,6 +124,7 @@ const DRIVE_ROOT = /^(\/|\/[a-z]\/?|\/mnt\/[a-z]\/?|[a-z]:[\\/]*)$/i;
 export const COMMAND_RULES = [
   {
     id: 'sed-in-place',
+    help: 'Refuses sed -i and tells the session to use its Edit or Write tool, because in-place edits can silently damage a file.',
     label: 'Block sed -i file edits',
     action: 'block',
     reason: 'do not edit files with sed -i. Use the Edit or Write tool',
@@ -131,6 +132,7 @@ export const COMMAND_RULES = [
   },
   {
     id: 'heredoc-write',
+    help: 'Refuses heredocs that write a file or feed a script to an interpreter, where quoting often breaks. Heredocs that only pass text, such as a commit message, are allowed.',
     label: 'Block heredocs that write files or scripts',
     action: 'block',
     reason: 'do not write files or scripts with a heredoc. Use the Write tool, then run the file by path',
@@ -138,6 +140,7 @@ export const COMMAND_RULES = [
   },
   {
     id: 'git-discard',
+    help: 'Asks you before git reset --hard, checkout --, restore, stash or clean -f, and lists the uncommitted files at risk.',
     label: 'Ask before discarding git work',
     heading: 'Discard git work?',
     action: 'ask',
@@ -146,6 +149,7 @@ export const COMMAND_RULES = [
   },
   {
     id: 'git-add-all',
+    help: "Asks you before git add -A, --all or ., which can stage unrelated files or another session's work.",
     label: 'Ask before git add -A / git add .',
     heading: 'Stage everything?',
     action: 'ask',
@@ -155,6 +159,7 @@ export const COMMAND_RULES = [
   },
   {
     id: 'kill-by-name',
+    help: 'Asks you before pkill, killall, taskkill /IM or Stop-Process -Name, which can hit more processes than intended.',
     label: 'Ask before killing processes by name',
     heading: 'Kill processes by name?',
     action: 'ask',
@@ -163,6 +168,7 @@ export const COMMAND_RULES = [
   },
   {
     id: 'force-push',
+    help: 'Asks you before git push with -f, --force, --force-with-lease or a +branch, which can overwrite remote commits.',
     label: 'Ask before a force push',
     heading: 'Force push?',
     action: 'ask',
@@ -172,6 +178,7 @@ export const COMMAND_RULES = [
   },
   {
     id: 'long-sleep',
+    help: 'Refuses a foreground sleep of 30 seconds or more, which stalls the turn. Background sleeps are allowed.',
     label: `Block sleeps of ${LONG_SLEEP_SECONDS}s or more`,
     action: 'block',
     reason: 'do not block on a long sleep. Run the job in the background and wait for its notification',
@@ -179,6 +186,7 @@ export const COMMAND_RULES = [
   },
   {
     id: 'drive-scan',
+    help: 'Refuses find starting at / or a drive root, which is very slow. Off by default.',
     label: 'Block searching a whole drive with find',
     action: 'block',
     defaultEnabled: false, // opt in: not every machine has a faster indexed search
@@ -207,7 +215,7 @@ const isEnabled = (rule, stored) => stored[rule.id] ?? rule.defaultEnabled ?? tr
 
 export async function listCommandRules() {
   const stored = await disabledRules();
-  return COMMAND_RULES.map(({ id, label, action, defaultEnabled }) => ({ id, label, action, enabled: isEnabled({ id, defaultEnabled }, stored) }));
+  return COMMAND_RULES.map(({ id, label, help, action, defaultEnabled }) => ({ id, label, help, action, enabled: isEnabled({ id, defaultEnabled }, stored) }));
 }
 
 export async function setCommandRuleEnabled(id, enabled) {
