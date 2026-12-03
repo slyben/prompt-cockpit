@@ -206,7 +206,7 @@
       <select id="chainMenuSelect"></select>
       <button type="button" id="chainGoBtn" class="btn" title="Start the new session in this folder and send it a summary of this one">Chain</button>
     </span>
-    <button type="button" id="statsPanel" class="btn session-chrome" aria-haspopup="dialog" aria-controls="sessionStatsModal" title="Open session stats" hidden></button>
+    <span id="statsPanel" hidden></span>
   </div>
   <form id="compose" class="session-chrome">
     <div id="composeResizeHandle" title="Drag to resize"></div>
@@ -266,17 +266,6 @@
       <footer>
         <button type="button" id="dirCancelBtn" class="btn" title="Cancel folder selection">Cancel</button>
         <button type="button" id="dirSelectBtn" class="btn btn-primary" title="Use this folder as the session's working directory">Select this folder</button>
-      </footer>
-    </div>
-  </dialog>
-
-  <dialog id="sessionStatsModal" class="modal" aria-labelledby="sessionStatsTitle">
-    <div class="modal-box">
-      <header class="modal-header"><strong id="sessionStatsTitle">Session stats</strong></header>
-      <div class="modal-body"><dl id="sessionStatsDetails"></dl></div>
-      <footer>
-        <button type="button" id="sessionStatsChartBtn" class="btn">Show per-turn chart</button>
-        <form method="dialog"><button class="btn">Close</button></form>
       </footer>
     </div>
   </dialog>

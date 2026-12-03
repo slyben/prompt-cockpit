@@ -3,12 +3,7 @@
 // (context percentage, its own round trip to the CLI).
 import { escapeHtml } from '/escape-html.js';
 
-export function initStatsPanel({ el, dialog, details, chartButton, showChart }) {
-  el.addEventListener('click', () => dialog.showModal());
-  chartButton.addEventListener('click', () => {
-    dialog.close();
-    showChart();
-  });
+export function initStatsPanel({ el }) {
   reset();
 
   function fmtUSD(v) {
@@ -35,39 +30,55 @@ export function initStatsPanel({ el, dialog, details, chartButton, showChart }) 
     return String(v);
   }
 
-  function update(usage, context) {
+  function update(usage, context, rateLimits) {
     if (!usage) return;
     const inTok = usage.inputTokens || 0;
     const outTok = usage.outputTokens || 0;
-    const cacheRead = usage.cacheReadTokens || 0;
-    const cacheWrite = usage.cacheWriteTokens || 0;
+    const cacheTok = (usage.cacheReadTokens || 0) + (usage.cacheWriteTokens || 0);
     const hitRate = usage.cacheHitRate;
 
-    const summary = [
-      `<span class="stat-cost">${fmtUSD(usage.costUsd)} est.</span>`,
+    const parts = [
+      `<span class="stat-cost" title="Session cost so far, from the live message stream">${fmtUSD(usage.costUsd)}</span>`,
+      `<span title="Tokens in / out">${fmtTok(inTok)} in · ${fmtTok(outTok)} out</span>`,
     ];
-    const rows = [
-      ['Estimated cost', fmtUSD(usage.costUsd)],
-      ['Input / output', `${fmtTok(inTok)} / ${fmtTok(outTok)} tokens`],
-    ];
-    if (cacheRead || cacheWrite) rows.push(['Cache read / write', `${fmtTok(cacheRead)} / ${fmtTok(cacheWrite)} tokens`]);
-    if (hitRate != null) rows.push(['Cache hit rate', `${Math.round(hitRate * 100)}%`]);
-    if (usage.perTool?.length) rows.push(['Tool cost breakdown', perToolChip(usage.perTool)]);
+    if (cacheTok > 0) {
+      const pct = hitRate == null ? '' : ` (${Math.round(hitRate * 100)}% hit)`;
+      parts.push(`<span title="Cache read+write tokens, and read-vs-write hit rate">${fmtTok(cacheTok)} cache${pct}</span>`);
+    }
+    if (usage.perTool && usage.perTool.length) {
+      parts.push(perToolChip(usage.perTool));
+    }
     if (context) {
-      const pct = context.percentage || 0;
-      const warn = context.autoCompact?.warnPercent ?? 80;
-      const color = pct >= warn ? 'ctx-red' : pct >= warn - 30 ? 'ctx-yellow' : 'ctx-green';
-      summary.push(`<span class="${color}">${Math.round(pct)}% context</span>`);
-      rows.splice(1, 0, ['Context used', `${fmtTokWhole(context.totalTokens || 0)} / ${fmtTokWhole(context.maxTokens || 0)} tokens`]);
+      parts.push(contextBar(context));
     }
-    if (usage.unpriced?.length) {
-      summary.push('<span class="stat-warn">Unpriced model</span>');
-      rows.push(['Pricing unavailable', escapeHtml(usage.unpriced.join(', '))]);
+    if (usage.unpriced && usage.unpriced.length) {
+      parts.push(`<span class="stat-warn" title="No pricing entry for: ${usage.unpriced.join(', ')} - cost shown may be understated">⚠ unpriced model</span>`);
     }
-    el.innerHTML = summary.join('<span class="stat-sep" aria-hidden="true">·</span>');
-    details.innerHTML = rows.map(([label, value]) => `<dt>${label}</dt><dd>${value}</dd>`).join('');
+    // Best-effort plan quota from the provider adapter. It is absent when the
+    // provider/account cannot report limits, and never affects token/cost
+    // rendering if the optional lookup breaks.
+    const fiveHour = rateLimits && rateLimits.five_hour;
+    if (fiveHour && fiveHour.utilization != null) {
+      // toLocaleTimeString matches the rate-limit-hit banner's clock format.
+      const resetLabel = fiveHour.resets_at
+        ? ` (resets ${new Date(fiveHour.resets_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`
+        : '';
+      parts.push(`<span title="Plan 5-hour window utilization">${Math.round(fiveHour.utilization)}% 5h${resetLabel}</span>`);
+    }
+    const sevenDay = rateLimits && rateLimits.seven_day;
+    if (sevenDay && sevenDay.utilization != null) {
+      const resetLabel = sevenDay.resets_at
+        ? ` (resets ${new Date(sevenDay.resets_at).toLocaleDateString()})`
+        : '';
+      parts.push(`<span title="Plan 7-day window utilization">${Math.round(sevenDay.utilization)}% 7d${resetLabel}</span>`);
+    }
+    el.innerHTML = parts.join('<span class="stat-sep">·</span>');
     el.hidden = false;
   }
+
+  // 10-cell `[####------] 38K/200K` bar, colored relative to
+  // context.autoCompact.warnPercent (the SDK's real auto-compact threshold
+  // when known, else 80%). Yellow starts 30 points before red.
 
   // Turn cost is only reported per assistant message by the API (no
   // per-tool-call usage), so usage.perTool splits each turn's cost evenly
@@ -82,10 +93,19 @@ export function initStatsPanel({ el, dialog, details, chartButton, showChart }) 
     return `<span title="${escapeHtml(title)}">${perTool.length} tool${perTool.length === 1 ? '' : 's'}</span>`;
   }
 
+  function contextBar(context) {
+    const pct = context.percentage || 0;
+    const warnPercent = context.autoCompact?.warnPercent ?? 80;
+    const filled = Math.min(10, Math.max(0, Math.round(pct / 10)));
+    const bar = '[' + '#'.repeat(filled) + '-'.repeat(10 - filled) + ']';
+    const colorClass = pct >= warnPercent ? 'ctx-red' : pct >= warnPercent - 30 ? 'ctx-yellow' : 'ctx-green';
+    const used = fmtTokWhole(context.totalTokens || 0);
+    const total = fmtTokWhole(context.maxTokens || 0);
+    return `<span class="${colorClass}" title="Context window used">${bar} ${used}/${total}</span>`;
+  }
+
   function reset() {
     el.innerHTML = '';
-    details.replaceChildren();
-    if (dialog.open) dialog.close();
     el.hidden = true;
   }
 

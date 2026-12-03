@@ -220,7 +220,6 @@
   }
   #statsPanel {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
     font-size: 0.75rem;
@@ -262,6 +261,7 @@
     z-index: var(--z-toast);
   }
   #noticeToast.show { opacity: 1; }
+  #statsPanel .ctx-green, #statsPanel .ctx-yellow, #statsPanel .ctx-red { font-family: var(--mono-font); }
   #statsPanel .ctx-green { color: var(--ok); }
   #statsPanel .ctx-yellow { color: var(--warn); }
   #statsPanel .ctx-red { color: var(--error); }

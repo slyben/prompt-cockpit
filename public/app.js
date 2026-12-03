@@ -110,13 +110,7 @@ const taskPanelToggleBtn = document.getElementById('taskPanelToggleBtn');
 const detailPaneToggleBtn = document.getElementById('detailPaneToggleBtn');
 const copyToast = document.getElementById('copyToast');
 const noticeToast = document.getElementById('noticeToast');
-const statsPanel = initStatsPanel({
-  el: document.getElementById('statsPanel'),
-  dialog: document.getElementById('sessionStatsModal'),
-  details: document.getElementById('sessionStatsDetails'),
-  chartButton: document.getElementById('sessionStatsChartBtn'),
-  showChart: () => settings.setTurnChartEnabled(true),
-});
+const statsPanel = initStatsPanel({ el: document.getElementById('statsPanel') });
 const planUsagePanel = initPlanUsagePanel({
   dialog: document.getElementById('settingsModal'),
   panel: document.getElementById('settingsPlanUsage'),
@@ -2656,7 +2650,7 @@ function connect(id, token, { reconnect = false } = {}) {
     } else if (payload.type === 'cockpit:approval-resolved') {
       approvalPanel.remove(payload.requestId);
     } else if (payload.type === 'cockpit:usage') {
-      statsPanel.update(payload.usage, payload.context);
+      statsPanel.update(payload.usage, payload.context, payload.rateLimits);
       // context.autoCompact comes from src/context-usage.js server-side:
       // the SDK's real threshold when it's confirmed plausible, else the
       // same 80% fallback this used to hardcode. warnPercent/source drive
