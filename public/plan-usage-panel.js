@@ -4,8 +4,8 @@ import { fetchSubscriptionLimits } from './subscription-limits.js';
 const FETCH_MS = 5 * 60_000;
 const REDRAW_MS = 60_000;
 const WINDOWS = [
-  ['five_hour', '5h', '5-hour'],
-  ['seven_day', '7d', 'Weekly'],
+  ['five_hour', '5-hour'],
+  ['seven_day', 'Weekly'],
 ];
 
 // Loose countdown, always rounded up: days, then hours, then 5-minute steps.
@@ -16,9 +16,14 @@ export function formatResetCountdown(ms) {
     return `in ${days} day${days === 1 ? '' : 's'}`;
   }
   const minutes = Math.ceil(ms / 300_000) * 5;
-  if (ms < 3_600_000 && minutes < 60) return `in less than ${minutes} minutes`;
-  const hours = Math.ceil(ms / 3_600_000);
-  return `in less than ${hours} hour${hours === 1 ? '' : 's'}`;
+  if (ms < 3_600_000 && minutes < 60) return `in <${minutes} min`;
+  return `in <${Math.ceil(ms / 3_600_000)} h`;
+}
+
+// One check time is shown for all accounts, so it is the stalest one.
+export function oldestReadingMs(readings) {
+  const times = readings.map((data) => data?.fetchedAtMs).filter(Number.isFinite);
+  return times.length ? Math.min(...times) : null;
 }
 
 const dayKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -44,40 +49,88 @@ function accountCounts(stats, providerId, accountId) {
   return Object.fromEntries(Object.entries(stats.dailyByProvider || {}).map(([day, by]) => [day, by[providerId] || 0]));
 }
 
-function renderWeekChart(counts) {
-  const days = weekShares(counts);
-  const wrap = document.createElement('div');
-  const caption = document.createElement('div');
-  caption.className = 'plan-usage-meta';
-  wrap.append(caption);
-  if (!days.some((day) => day.count)) {
-    caption.textContent = 'No requests recorded this week.';
-    return wrap;
+function element(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text) node.textContent = text;
+  return node;
+}
+
+// Time alone for today, with the date for anything older.
+function formatTime(ms) {
+  const date = new Date(ms);
+  const time = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return date.toDateString() === new Date().toDateString() ? time : date.toLocaleDateString([], { month: "short", day: "numeric" }) + ", " + time;
+}
+
+const dayLetter = (date) => date.toLocaleDateString([], { weekday: 'narrow' });
+
+// Column titles, shown once; narrow dialogs hide them and label each cell instead.
+function renderColumnHeader() {
+  const header = element('div', 'plan-usage-grid plan-usage-header');
+  header.setAttribute('aria-hidden', 'true');
+  const week = element('div', '', 'Requests this week');
+  const letters = element('div', 'plan-usage-days');
+  for (const { date, today } of weekShares({})) letters.append(element('span', today ? 'today' : '', dayLetter(date)));
+  week.append(letters);
+  header.append(element('div', '', 'Account'), ...WINDOWS.map(([, name]) => element('div', '', `${name} used`)), week);
+  return header;
+}
+
+function renderQuota(quota, name, accountName) {
+  const cell = element('div', 'plan-usage-quota');
+  cell.append(element('span', 'plan-usage-cell-label', `${name} used`));
+  if (!Number.isFinite(quota?.utilization)) {
+    cell.append(element('span', 'plan-usage-meta', 'Not reported'));
+    return cell;
   }
-  caption.textContent = 'Share of your requests this week';
-  const chart = document.createElement('ol');
-  chart.className = 'plan-usage-week';
+  const line = element('div', 'plan-usage-meter');
+  const meter = element('progress');
+  meter.max = 100;
+  meter.value = quota.utilization;
+  meter.setAttribute('aria-label', `${accountName} ${name} quota used`);
+  line.append(meter, element('strong', '', `${Math.round(quota.utilization)}%`));
+
+  const reset = element('span', 'plan-usage-meta', 'Reset time unavailable');
+  const resetAt = quota.resets_at && new Date(quota.resets_at);
+  if (resetAt && Number.isFinite(resetAt.getTime())) {
+    const left = resetAt.getTime() - Date.now();
+    const when = resetAt.toLocaleString([], left >= 86_400_000
+      ? { month: 'short', day: 'numeric' }
+      : { hour: 'numeric', minute: '2-digit' });
+    reset.textContent = `resets ${formatResetCountdown(left)} · ${when}`;
+    reset.title = `Resets ${resetAt.toLocaleString([], { weekday: 'long', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`;
+  }
+  cell.append(line, reset);
+  return cell;
+}
+
+function renderWeek(stats, failed, providerId, accountId) {
+  const cell = element('div', 'plan-usage-week-cell');
+  cell.append(element('span', 'plan-usage-cell-label', 'Requests this week'));
+  const days = stats && weekShares(accountCounts(stats, providerId, accountId));
+  if (!days?.some((day) => day.count)) {
+    cell.append(element('span', 'plan-usage-meta', days ? 'None recorded' : failed ? 'Could not load' : 'Reading…'));
+    return cell;
+  }
+  const chart = element('ol', 'plan-usage-week');
   for (const { date, count, share, height, today, future } of days) {
-    const column = document.createElement('li');
-    column.className = today ? 'today' : future ? 'future' : '';
+    const column = element('li', today ? 'today' : future ? 'future' : '');
     const detail = `${date.toLocaleDateString([], { weekday: 'long' })}: ${Math.round(share * 100)}% (${count} request${count === 1 ? '' : 's'})`;
     column.title = detail;
     column.setAttribute('aria-label', detail);
-    const track = document.createElement('div');
-    const bar = document.createElement('div');
+    const track = element('div');
+    const bar = element('div', count ? 'filled' : '');
     bar.style.height = `${height * 100}%`;
-    if (count) bar.className = 'filled';
     track.append(bar);
-    const label = document.createElement('span');
-    label.textContent = date.toLocaleDateString([], { weekday: 'short' });
-    column.append(track, label);
+    column.append(track, element('span', '', dayLetter(date)));
     chart.append(column);
   }
-  wrap.append(chart);
-  return wrap;
+  cell.append(chart);
+  return cell;
 }
 
-export function initPlanUsagePanel({ dialog, panel, refreshButton, body, report, getAccounts, getCurrentAccount }) {
+export function initPlanUsagePanel({ dialog, panel, refreshButton, checked, body, report, getAccounts, getCurrentAccount }) {
   const snapshots = new Map();
   let pending = false;
   let lastFetchMs = 0;
@@ -87,70 +140,37 @@ export function initPlanUsagePanel({ dialog, panel, refreshButton, body, report,
 
   function render(accounts) {
     body.replaceChildren();
+    const oldest = oldestReadingMs(accounts.map(({ key }) => snapshots.get(key)?.data));
+    checked.textContent = oldest === null ? '' : `· checked ${formatTime(oldest)}`;
     if (!accounts.length) {
       body.textContent = 'No providers available.';
       return;
     }
 
+    body.append(renderColumnHeader());
     for (const { provider, account, key } of accounts) {
       const { data, failed } = snapshots.get(key) || {};
-      const row = document.createElement('section');
-      row.className = 'plan-usage-row';
-      const heading = document.createElement('h3');
-      heading.textContent = [provider.label, account.label !== provider.label && account.label].filter(Boolean).join(' · ');
-      row.append(heading);
-      if (key === getCurrentAccount()) {
-        const current = document.createElement('span');
-        current.className = 'plan-usage-meta';
-        current.textContent = 'This session';
-        row.append(current);
-      }
+      const name = [provider.label, account.label !== provider.label && account.label].filter(Boolean).join(' · ');
+      const row = element('section', 'plan-usage-grid plan-usage-row');
+      const title = element('div', 'plan-usage-account');
+      title.append(element('h3', '', name));
+      if (key === getCurrentAccount()) title.append(element('span', 'plan-usage-meta', 'This session'));
+      row.append(title);
 
-      const windows = document.createElement('div');
-      windows.className = 'plan-usage-windows';
-      for (const [field, label, name] of WINDOWS) {
-        const quota = data?.rateLimits?.[field];
-        if (!Number.isFinite(quota?.utilization)) continue;
-        const card = document.createElement('div');
-        const caption = document.createElement('div');
-        caption.textContent = `${label} · ${Math.round(quota.utilization)}% used`;
-        const meter = document.createElement('progress');
-        meter.max = 100;
-        meter.value = quota.utilization;
-        meter.setAttribute('aria-label', `${name} quota used`);
-        const reset = document.createElement('small');
-        reset.className = 'plan-usage-meta';
-        const resetAt = quota.resets_at && new Date(quota.resets_at);
-        reset.textContent = resetAt && Number.isFinite(resetAt.getTime())
-          ? `Resets ${resetAt.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} (${formatResetCountdown(resetAt.getTime() - Date.now())})`
-          : 'Reset time unavailable';
-        card.append(caption, meter, reset);
-        windows.append(card);
-      }
-      const status = document.createElement('div');
-      status.className = 'plan-usage-meta';
-      if (windows.childElementCount) {
-        row.append(windows);
-        const checkedAt = Number.isFinite(data.fetchedAtMs) ? new Date(data.fetchedAtMs) : null;
-        const stale = Boolean(checkedAt && Date.now() - data.fetchedAtMs > FETCH_MS + REDRAW_MS);
-        status.textContent = [
-          checkedAt ? `Checked ${checkedAt.toLocaleString()}` : 'Check time unavailable',
-          failed ? 'Refresh failed' : stale ? 'Showing last available reading' : '',
-        ].filter(Boolean).join(' · ');
+      const hasQuota = WINDOWS.some(([field]) => Number.isFinite(data?.rateLimits?.[field]?.utilization));
+      if (hasQuota) {
+        const stale = Number.isFinite(data.fetchedAtMs) && Date.now() - data.fetchedAtMs > FETCH_MS + REDRAW_MS;
+        if (failed || stale) {
+          const since = Number.isFinite(data.fetchedAtMs) ? ` · reading from ${formatTime(data.fetchedAtMs)}` : '';
+          title.append(element('span', 'plan-usage-warning', `${failed ? 'Refresh failed' : 'Not refreshed'}${since}`));
+        }
+        row.append(...WINDOWS.map(([field, windowName]) => renderQuota(data.rateLimits[field], windowName, name)));
       } else {
-        status.textContent = pending && !data && !failed && provider.launch?.accountLimits
-          ? 'Checking quota…'
-          : failed ? 'Could not load quota' : 'Quota unavailable';
+        const loading = pending && !data && !failed && provider.launch?.accountLimits;
+        row.append(element('div', `plan-usage-unavailable ${failed ? 'plan-usage-warning' : 'plan-usage-meta'}`,
+          loading ? 'Checking quota…' : failed ? 'Could not load quota' : 'Quota unavailable'));
       }
-      row.append(status);
-      if (weekStats) {
-        row.append(renderWeekChart(accountCounts(weekStats, provider.id, account.id)));
-      } else {
-        const note = document.createElement('div');
-        note.className = 'plan-usage-meta';
-        note.textContent = weekFailed ? 'Could not load this week\'s requests' : 'Reading this week\'s requests…';
-        row.append(note);
-      }
+      row.append(renderWeek(weekStats, weekFailed, provider.id, account.id));
       body.append(row);
     }
   }

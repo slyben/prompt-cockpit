@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { formatResetCountdown, weekShares } from '../public/plan-usage-panel.js';
+import { formatResetCountdown, oldestReadingMs, weekShares } from '../public/plan-usage-panel.js';
 
 test('weekShares covers Sunday to Saturday around today', () => {
   // Thursday 2026-12-03, local time.
@@ -29,19 +29,24 @@ test('formatResetCountdown rounds days up from one day onward', () => {
 });
 
 test('formatResetCountdown rounds hours up under a day', () => {
-  assert.equal(formatResetCountdown(DAY - MINUTE), 'in less than 24 hours');
-  assert.equal(formatResetCountdown(11 * HOUR + MINUTE), 'in less than 12 hours');
-  assert.equal(formatResetCountdown(HOUR + MINUTE), 'in less than 2 hours');
-  assert.equal(formatResetCountdown(HOUR), 'in less than 1 hour');
+  assert.equal(formatResetCountdown(DAY - MINUTE), 'in <24 h');
+  assert.equal(formatResetCountdown(11 * HOUR + MINUTE), 'in <12 h');
+  assert.equal(formatResetCountdown(HOUR + MINUTE), 'in <2 h');
+  assert.equal(formatResetCountdown(HOUR), 'in <1 h');
 });
 
 test('formatResetCountdown steps by 5 minutes under an hour', () => {
-  assert.equal(formatResetCountdown(HOUR - MINUTE), 'in less than 1 hour');
-  assert.equal(formatResetCountdown(16 * MINUTE), 'in less than 20 minutes');
-  assert.equal(formatResetCountdown(30_000), 'in less than 5 minutes');
+  assert.equal(formatResetCountdown(HOUR - MINUTE), 'in <1 h');
+  assert.equal(formatResetCountdown(16 * MINUTE), 'in <20 min');
+  assert.equal(formatResetCountdown(30_000), 'in <5 min');
 });
 
 test('formatResetCountdown reports a reset time that has passed as due', () => {
   assert.equal(formatResetCountdown(0), 'due now');
   assert.equal(formatResetCountdown(-HOUR), 'due now');
+});
+
+test('oldestReadingMs never reports a reading newer than the stalest one', () => {
+  assert.equal(oldestReadingMs([{ fetchedAtMs: 3000 }, { fetchedAtMs: 1000 }, undefined, {}]), 1000);
+  assert.equal(oldestReadingMs([undefined, {}]), null);
 });

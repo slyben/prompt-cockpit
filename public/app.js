@@ -115,6 +115,7 @@ const planUsagePanel = initPlanUsagePanel({
   dialog: document.getElementById('settingsModal'),
   panel: document.getElementById('settingsPlanUsage'),
   refreshButton: document.getElementById('planUsageRefreshBtn'),
+  checked: document.getElementById('planUsageChecked'),
   body: document.getElementById('planUsageBody'),
   report: document.getElementById('planUsageClaudeReport'),
   getAccounts: () => providerCatalog.list().flatMap((provider) => targetAccounts(provider.id).map((account) => ({
