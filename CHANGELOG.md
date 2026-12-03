@@ -2,6 +2,23 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.4]
+- Command checks: Cockpit blocks or asks before risky shell commands (sed -i,
+  heredoc file writes, discarding git work, git add -A, kill by name, force
+  push, long sleeps, whole-drive find). Each has its own switch in Settings >
+  Server; all are on by default except the whole-drive find check
+- Git pull guard: git pull and git fetch without --no-recurse-submodules are
+  blocked, with a popup (on by default)
+- Claude: in auto mode, a call refused by a safety check is now put to you for
+  approval
+- Stop: queued prompts that are dropped come back to the compose box
+- Queued prompts appear in the transcript when their turn starts, not when sent
+- Plan usage: one compact row per account, with a Monday-to-Sunday chart of
+  this week's requests
+- Grok: a git push is still put to you after the commit guard has checked it
+- Settings: checkboxes on the Server tab are left-aligned, and each command
+  check has a ? explanation
+
 ## [0.3.3]
 - Plan usage: new header button and Settings tab with 5-hour and weekly quota
   per account, reset date and time with a countdown, and the Claude usage
