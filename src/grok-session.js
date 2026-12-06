@@ -11,6 +11,7 @@ import { createResultEpochTracker } from './result-epoch.js';
 import { rootFolderGuard } from './root-folder-guard.js';
 import { commandDenial, commandConfirmation } from './command-rules.js';
 import { pullGuardDenial, blockedCommandMessage } from './git-pull-guard.js';
+import { createGrokTerminalOutput } from './grok-terminal-output.js';
 
 // Read at load rather than hardcoded: a "keep in sync" comment here drifted
 // silently for two releases before anyone noticed.
@@ -100,6 +101,7 @@ export function startGrokSession({
   permissionMode,
   turnIndexOffset = 0,
   onMessage,
+  onTerminalOutput,
   onStateChange,
   onError,
   onApprovalRequest,
@@ -133,6 +135,7 @@ export function startGrokSession({
   // codex-session.js's pending array use). Backs listQueue().
   const queuedEntries = new Map();
   const resultEpoch = createResultEpochTracker();
+  const terminal = onTerminalOutput && createGrokTerminalOutput(onTerminalOutput);
   // A turn's bill can arrive twice: `_x.ai/session_notification`
   // (turn_completed) during the prompt, and again on the prompt result's
   // `_meta.usage`. Count it once.
@@ -176,6 +179,7 @@ export function startGrokSession({
         // `_x.ai/session_notification`. The on-disk updates.jsonl rewrites
         // that same event as `_x.ai/session/update`. Accept both.
         if (!isSessionUpdateNotification(method)) return;
+        if (promptInFlight) terminal?.update(update, turnCounter);
         // Claude never streams the prompt back (session.js local-echoes it).
         // Grok emits user_message_chunk for the same turn pushInput already
         // echoed - forwarding it paints a duplicate "You" bubble. History
@@ -371,6 +375,7 @@ export function startGrokSession({
     });
     promptInFlight = true;
     billedThisTurn = false;
+    let terminalStatus = 'failed';
     try {
       const result = await connection.client.request('session/prompt', {
         sessionId,
@@ -383,6 +388,7 @@ export function startGrokSession({
       emitUsageFromPromptResult(result);
       const consumed = consume();
       const stopReason = (result && result.stopReason) || 'end_turn';
+      terminalStatus = stopReason === 'end_turn' ? 'finished' : stopReason;
       const message = turnResultMessage(sessionId, stopReason);
       resultEpoch.applyResultStamp(message, consumed);
       if (consumed.stale) {
@@ -397,6 +403,7 @@ export function startGrokSession({
       consume();
       throw err;
     } finally {
+      terminal?.finishTurn(turnCounter, terminalStatus);
       promptInFlight = false;
     }
   }

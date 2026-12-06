@@ -6,7 +6,7 @@
   "description": "Browser cockpit for driving Claude Code, Grok, and Codex CLI sessions.",
   "type": "module",
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=22.15.0"
   },
   "scripts": {
     "start": "node src/server.js",

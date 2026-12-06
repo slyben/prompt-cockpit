@@ -24,6 +24,7 @@ import { initGlobalStatsPanel } from '/global-stats-panel.js';
 import { initSettings, loadSettings, patchSettings } from '/settings.js';
 import { initTurnChart } from '/turn-chart.js';
 import { initDetailPane } from '/detail-pane.js';
+import { initTerminalPanel } from '/terminal-panel.js';
 import { diffFromResponse } from '/changes-model.js';
 import { initSessionListPane } from '/session-list-pane.js';
 import { initQueuePanel } from '/queue-panel.js';
@@ -108,6 +109,7 @@ const agentsList = document.getElementById('agentsList');
 const turnChartToggleBtn = document.getElementById('turnChartToggleBtn');
 const taskPanelToggleBtn = document.getElementById('taskPanelToggleBtn');
 const detailPaneToggleBtn = document.getElementById('detailPaneToggleBtn');
+const terminalPanel = initTerminalPanel();
 const copyToast = document.getElementById('copyToast');
 const noticeToast = document.getElementById('noticeToast');
 const statsPanel = initStatsPanel({ el: document.getElementById('statsPanel') });
@@ -207,6 +209,7 @@ document.getElementById('newSessionTabBtn').addEventListener('click', () => {
 // rather than only painting .selected on a display:none box.
 function selectLiveToolCall(container, id) {
   sessionListPane.closePane(); // inspecting a tool call always wins over the session-list override
+  terminalPanel.showDetails();
   detailPane.selectToolCall(container, id);
   if (!settings.isDetailPaneEnabled()) settings.setDetailPaneEnabled(true);
 }
@@ -216,6 +219,7 @@ function selectLiveToolCall(container, id) {
 // call click above, just showing plain text instead of a tool-call record.
 function selectDelegatedTrace(container, queueId, label, text) {
   sessionListPane.closePane();
+  terminalPanel.showDetails();
   detailPane.showText(container, queueId, label, text);
   if (!settings.isDetailPaneEnabled()) settings.setDetailPaneEnabled(true);
 }
@@ -822,6 +826,7 @@ browseBtn.addEventListener('click', () => dirBrowser.open(cwdInput.value));
 
 diffBtn.addEventListener('click', () => {
   if (!sessionId) return;
+  terminalPanel.showDetails();
   if (!settings.isDetailPaneEnabled()) settings.setDetailPaneEnabled(true);
   detailPane.showWorkspaceDiff();
 });
@@ -848,6 +853,7 @@ turnChartToggleBtn.addEventListener('click', () => settings.setTurnChartEnabled(
 // detail-pane.js keeps this button's on/off state in sync with whether the
 // Tasks tab is actually the one showing.
 taskPanelToggleBtn.addEventListener('click', () => {
+  terminalPanel.showDetails();
   if (!settings.isDetailPaneEnabled()) settings.setDetailPaneEnabled(true);
   detailPane.showTasks();
 });
@@ -1026,6 +1032,7 @@ const settings = initSettings({
     turnChartToggleBtn.setAttribute('aria-pressed', enabled ? 'true' : 'false');
   },
   onDetailPaneEnabledChange: (enabled) => {
+    if (!enabled) terminalPanel.showDetails();
     detailPane.setEnabled(enabled);
     detailPaneToggleBtn.classList.toggle('on', enabled);
     detailPaneToggleBtn.setAttribute('aria-pressed', enabled ? 'true' : 'false');
@@ -1266,6 +1273,7 @@ function returnToLauncher() {
     ws = null;
   }
   sessionId = null;
+  terminalPanel.setSession(null);
   sessionToken = null;
   lastSeq = 0;
   clearActiveSession();
@@ -2568,6 +2576,7 @@ function connect(id, token, { reconnect = false } = {}) {
     ws.close();
   }
   if (sessionId !== id) {
+    terminalPanel.setSession(null);
     sessionRenameModal.close();
     sessionSshMarked = false;
     try { sessionSshMarked = localStorage.getItem(`cockpit:ssh-tab:${id}`) === '1'; } catch { /* storage unavailable */ }
@@ -2802,6 +2811,7 @@ function applySession(session) {
   // it as Claude.
   if (typeof session.provider === 'string' && session.provider) providerCatalog.add(session.provider);
   currentProvider = providerCatalog.validate(session.provider) || session.provider || currentProvider;
+  terminalPanel.setSession(sessionId, sessionToken, currentProvider);
   currentCwd = session.cwd;
   currentProviderSessionId = session.providerSessionId || session.claudeSessionId || null;
   currentSubscription = session.subscription || null;

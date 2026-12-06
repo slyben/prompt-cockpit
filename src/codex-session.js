@@ -94,6 +94,7 @@ export function startCodexSession({
   permissionMode,
   turnIndexOffset = 0,
   onMessage,
+  onTerminalOutput,
   onStateChange,
   onError,
   onApprovalRequest,
@@ -155,6 +156,9 @@ export function startCodexSession({
     const buffered = [...outputBuffers];
     outputBuffers.clear();
     for (const [itemId, delta] of buffered) {
+      onTerminalOutput?.('item/commandExecution/outputDelta', {
+        itemId, delta, turnId: startedItemTurns.get(itemId) || activeTurnId,
+      });
       for (const message of codexNotificationToMessages('item/commandExecution/outputDelta', { itemId, delta }, threadId)) {
         resultEpoch.stamp(message);
         onMessage(message);
@@ -305,6 +309,10 @@ export function startCodexSession({
     if (!eventBelongsToHandle(params, threadId, ownedTurnIds, recentTurnIds, method)) return;
     if (method === 'item/commandExecution/outputDelta') { bufferOutput(params); return; }
     if (method === 'item/completed' || method === 'turn/completed') flushOutput();
+    if (method === 'turn/completed'
+      || (params.item?.type === 'commandExecution' && (method === 'item/started' || method === 'item/completed'))) {
+      onTerminalOutput?.(method, { ...params, turnId: params.turnId || activeTurnId });
+    }
     // thread/start and thread/resume expose the resolved model at the
     // response's top level, while a later safety reroute is a notification.
     // Keep the model current because token-usage notifications do not carry

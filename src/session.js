@@ -15,6 +15,7 @@ import { pullGuardDenial, blockedCommandMessage } from './git-pull-guard.js';
 import { claudeSubscriptionEnv } from './claude-subscriptions.js';
 import { createCockpitToolsServer, COCKPIT_TOOLS_SERVER } from './cockpit-tools.js';
 import { createSafetyRecheck } from './claude-safety-recheck.js';
+import { createClaudeTerminalOutput } from './claude-terminal-output.js';
 
 // System-prompt anchor for the /ask cross-session delegation feature -
 // out-of-band confirmation (not part of any one turn, so it can't be
@@ -175,7 +176,7 @@ function createInputQueue() {
  * setMode/resolveApproval and queue-pane ops (listQueue/removeQueued/
  * reorderQueue/sendNow). `onApprovalRequest` fires for any gated tool.
  */
-export function startSession({ cwd, additionalDirectories, resume, model, effort, subscription, maxThinkingTokens, permissionMode, turnIndexOffset = 0, onMessage, onStateChange, onError, onApprovalRequest, onQueueChange, onMcpAuthRequest, onMcpAuthResolved, peers, hideBuiltinPeerTools, queryImpl = query, readGitGuardSettingsImpl = readGitGuardSettings, validateCommitCommandImpl = validateCommitCommand }) {
+export function startSession({ cwd, additionalDirectories, resume, model, effort, subscription, maxThinkingTokens, permissionMode, turnIndexOffset = 0, onMessage, onStateChange, onError, onApprovalRequest, onQueueChange, onMcpAuthRequest, onMcpAuthResolved, onTerminalOutput, peers, hideBuiltinPeerTools, queryImpl = query, readGitGuardSettingsImpl = readGitGuardSettings, validateCommitCommandImpl = validateCommitCommand }) {
   const inputQueue = createInputQueue();
   let currentMode = permissionMode || 'default';
   const resultEpoch = createResultEpochTracker();
@@ -407,6 +408,8 @@ export function startSession({ cwd, additionalDirectories, resume, model, effort
     isSynthetic: true,
   });
 
+  const getTaskOutput = typeof handle.getTaskOutput === 'function' ? handle.getTaskOutput.bind(handle) : null;
+  const terminal = onTerminalOutput && createClaudeTerminalOutput(onTerminalOutput, getTaskOutput);
   onStateChange('starting');
 
   (async () => {
@@ -431,6 +434,7 @@ export function startSession({ cwd, additionalDirectories, resume, model, effort
           onQueueChange?.(inputQueue.list());
           continue; // priming-sentinel artifact, not a real turn
         }
+        terminal?.update(message);
         if (message.type === 'system' && message.subtype === 'init') {
           currentMode = message.permissionMode; // resumed sessions may not start in `default`
           onStateChange(pendingTurns > 0 ? 'running' : 'idle');
@@ -490,6 +494,8 @@ export function startSession({ cwd, additionalDirectories, resume, model, effort
       inputQueue.close(); // same - a pushInput() after this silently no-ops instead of piling up unread
       onStateChange('error');
       onError(err);
+    } finally {
+      terminal?.close();
     }
   })();
 
@@ -580,6 +586,7 @@ export function startSession({ cwd, additionalDirectories, resume, model, effort
   }
 
   function close() {
+    terminal?.close();
     // Same reasoning as interrupt() below: anything in `pending` was never
     // sent to the CLI, so draining it locally is the only cleanup needed -
     // without this, a queued turn would vanish with no result and no

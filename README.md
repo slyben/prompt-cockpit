@@ -6,7 +6,7 @@ A local browser UI for driving a Claude Code, Grok, or Codex session against a p
 
 ## What you need
 
-- **Node.js 18+**
+- **Node.js 22.15.0 or later**
 - At least one logged-in coding agent on this machine:
   - **Claude**: [Claude Code](https://docs.anthropic.com/en/docs/claude-code) installed, then `claude login`
   - **Grok**: the `grok` binary on `PATH` (or set `GROK_BIN`), then `grok login`

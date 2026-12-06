@@ -99,6 +99,9 @@
     <div id="stream" role="log" aria-live="polite" aria-relevant="additions" aria-label="Conversation"></div>
     <div id="detailPane" class="detail-pane">
       <div id="detailPaneResizeHandle" class="detail-pane-resize-handle" title="Drag to resize"></div>
+      <div id="sidePaneView" class="detail-pane-header" hidden>
+        <button type="button" id="terminalToggle" class="btn" aria-controls="terminalPanel" aria-pressed="false">Terminal</button>
+      </div>
       <div class="detail-pane-header">
         <span id="detailPaneLabel" class="detail-pane-header-label">No tool call selected yet</span>
         <button type="button" id="detailPaneFollowLiveBtn" class="btn" title="Jump to the most recent tool call">● live</button>
@@ -114,6 +117,16 @@
         <button type="button" id="detailTabAgent" class="detail-tab" data-tab="agent" role="tab" aria-selected="false" title="Show the subagent's transcript" hidden>Agent</button>
       </div>
       <div id="detailPaneBody" class="detail-pane-body"></div>
+      <section id="terminalPanel" aria-label="Terminal" hidden>
+        <div class="terminal-toolbar">
+          <span id="terminalStatus"></span>
+          <button type="button" id="terminalOlder" class="btn" disabled>Older output</button>
+          <button type="button" id="terminalLatest" class="btn">Latest</button>
+        </div>
+        <div id="terminalSource" class="terminal-note"></div>
+        <div id="terminalNotice" class="terminal-note" hidden>Some earlier output was evicted.</div>
+        <pre id="terminalOutput" tabindex="0" aria-label="Command output"></pre>
+      </section>
     </div>
   </div>
   <!-- Fixed overlay so the launcher's display:none does not hide it. top is set in session-list-pane.js from the header height. -->

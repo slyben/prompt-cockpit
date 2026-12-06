@@ -651,7 +651,10 @@ test('Codex still applies item/completed after the turn is done', async () => {
 test('Codex coalesces command output deltas and flushes them before the tool result', async () => {
   const manager = createManager();
   manager.completeTurns = false;
-  const { handle, messages } = startOptions(manager);
+  const terminal = [];
+  const { handle, messages } = startOptions(manager, {
+    onTerminalOutput: (method, params) => terminal.push([method, params.delta]),
+  });
   handle.pushInput('run it');
   await waitFor(() => manager.calls.some(([method]) => method === 'turn/start'), 'turn start');
   manager.emit('item/started', {
@@ -676,6 +679,11 @@ test('Codex coalesces command output deltas and flushes them before the tool res
   const outputAt = messages.indexOf(outputs[0]);
   const resultAt = messages.findIndex((m) => m.message?.content?.[0]?.type === 'tool_result');
   assert.ok(outputAt >= 0 && outputAt < resultAt, 'the flush lands before the final result');
+  assert.deepEqual(terminal, [
+    ['item/started', undefined],
+    ['item/commandExecution/outputDelta', 'abc'],
+    ['item/completed', undefined],
+  ]);
   handle.close();
 });
 
