@@ -56,10 +56,12 @@ test('a sleep that runs in the background is not blocking', () => {
   assert.deepEqual(ids('sleep 600 &'), []);
 });
 
-test('checks are server-wide, on by default except the drive search, and switchable', async (t) => {
+test('checks are server-wide, on by default except the drive search and git add, and switchable', async (t) => {
   await isolateSettings(t);
   const off = (await listCommandRules()).filter((rule) => !rule.enabled).map((rule) => rule.id);
-  assert.deepEqual(off, ['drive-scan']);
+  assert.deepEqual(off, ['git-add-all', 'drive-scan']);
+  assert.equal(await commandConfirmation('git add -A'), null);
+  await setCommandRuleEnabled('git-add-all', true);
   assert.ok((await listCommandRules()).every((rule) => rule.help));
   assert.equal(await commandDenial('find / -name x'), null);
   await setCommandRuleEnabled('drive-scan', true);
@@ -80,6 +82,7 @@ test('checks are server-wide, on by default except the drive search, and switcha
 
 test('the Claude hooks block one kind and ask about the other', async (t) => {
   await isolateSettings(t);
+  await setCommandRuleEnabled('git-add-all', true);
   let options;
   const requests = [];
   const session = startSession({

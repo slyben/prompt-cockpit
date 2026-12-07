@@ -149,10 +149,11 @@ export const COMMAND_RULES = [
   },
   {
     id: 'git-add-all',
-    help: "Asks you before git add -A, --all or ., which can stage unrelated files or another session's work.",
+    help: "Asks you before git add -A, --all or ., which can stage unrelated files or another session's work. Off by default.",
     label: 'Ask before git add -A / git add .',
     heading: 'Stage everything?',
     action: 'ask',
+    defaultEnabled: false,
     reason: 'This stages every change, which can include another session\'s work.',
     matches: (parsed) => git(parsed, (sub, args) => sub === 'add'
       && args.some((arg) => ['-A', '--all', '.', ':/'].includes(arg))),
