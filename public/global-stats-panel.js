@@ -221,6 +221,7 @@ const STATS_PROVIDERS = [
   { id: 'claude', label: 'Claude' },
   { id: 'grok', label: 'Grok' },
   { id: 'codex', label: 'Codex' },
+  { id: 'antigravity', label: 'Antigravity' },
 ];
 const LEVEL_MIX_PCT = [0, 25, 50, 75, 100];
 
@@ -343,6 +344,7 @@ function providerIdForModel(model) {
   if (!id) return null;
   if (id.includes('grok')) return 'grok';
   if (id.includes('codex') || id.startsWith('gpt-')) return 'codex';
+  if (id.startsWith('gemini-')) return 'antigravity';
   return 'claude';
 }
 

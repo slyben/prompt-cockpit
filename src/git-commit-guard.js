@@ -80,7 +80,7 @@ const CO_AUTHORED_RE = /\bco-authored[-\s]+by\b/i;
 // wording for current providers plus provider-level labels that survive a
 // product-name change (e.g. Anthropic instead of Claude Code).
 const GENERATED_WITH_CLAUDE_CODE_RE = /generated\s+with\s+claude\s+code/i;
-const AI_PROVIDER_ATTRIBUTION_RE = /\b(?:generated|created|written|authored)\s+(?:with|by)\s+(?:(?:the\s+)?(?:claude|anthropic|codex|openai|grok|xai|gemini|google|copilot|microsoft|mistral|deepseek|llama|meta)(?:\s+(?:claude|code|cli|assistant|ai))?|(?:an?\s+)?(?:ai|assistant|language\s+model))\b/i;
+const AI_PROVIDER_ATTRIBUTION_RE = /\b(?:generated|created|written|authored)\s+(?:with|by)\s+(?:(?:the\s+)?(?:claude|anthropic|codex|openai|grok|xai|antigravity|gemini|google|copilot|microsoft|mistral|deepseek|llama|meta)(?:\s+(?:claude|code|cli|assistant|ai))?|(?:an?\s+)?(?:ai|assistant|language\s+model))\b/i;
 
 function hasAiAttribution(text) {
   return CO_AUTHORED_RE.test(text)

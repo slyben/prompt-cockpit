@@ -127,11 +127,13 @@ test('updateReport lists an update command, up-to-date tools and failed checks',
     claude: async () => ({ label: 'SDK', current: '1.0.0', latest: '1.1.0', command: 'do-update', note: 'Then restart.' }),
     codex: async () => ({ label: 'Codex', current: '2.0.0', latest: '2.0.0' }),
     grok: async () => { throw new Error('offline'); },
+    antigravity: async () => ({ label: 'Antigravity CLI', current: '1.5.26', latest: '1.5.26' }),
   };
   assert.deepEqual(await updateReport({ probes }), [
     'SDK: an update is available (1.0.0 -> 1.1.0). To update, run: do-update\n  Then restart.',
     'Codex: up to date (2.0.0)',
     'grok: could not check (offline)',
+    'Antigravity CLI: up to date (1.5.26)',
   ]);
 });
 
@@ -141,6 +143,7 @@ test('updateReport leaves out a CLI that is not installed', async () => {
     claude: async () => ({ label: 'SDK', current: '1.0.0', latest: '1.0.0' }),
     codex: missing,
     grok: missing,
+    antigravity: missing,
   };
   assert.deepEqual(await updateReport({ probes }), ['SDK: up to date (1.0.0)']);
 });

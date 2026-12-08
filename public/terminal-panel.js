@@ -1,6 +1,6 @@
 const DISPLAY_CHARS = 256 * 1024;
 const POLL_MS = 300;
-const PROVIDER_LABELS = new Map([['claude', 'Claude'], ['codex', 'Codex'], ['grok', 'Grok']]);
+const PROVIDER_LABELS = new Map([['claude', 'Claude'], ['codex', 'Codex'], ['grok', 'Grok'], ['antigravity', 'Antigravity']]);
 
 export function initTerminalPanel() {
   const toggle = document.getElementById('terminalToggle');

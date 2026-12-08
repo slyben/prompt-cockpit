@@ -53,7 +53,7 @@ function addDays(key, delta) {
   return dayKey(dt.getTime());
 }
 
-const STATS_PROVIDERS = ['claude', 'grok', 'codex'];
+const STATS_PROVIDERS = ['claude', 'grok', 'codex', 'antigravity'];
 
 function emptyProviderTotals() {
   return { costUsd: 0, inputTokens: 0, outputTokens: 0, sessions: 0 };

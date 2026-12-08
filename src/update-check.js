@@ -17,6 +17,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveCodexSpawnAsync } from './codex-app-server.js';
 import { runGrokCommand, parseJsonOutput } from './grok-cli.js';
+import { runAntigravityCommand } from './antigravity-cli.js';
 import { readServerSettings, updateServerSettings } from './server-settings.js';
 
 export const NOTIFY_INTERVAL_MS = 4 * 60 * 60 * 1000;
@@ -26,7 +27,7 @@ const SDK_PACKAGE = '@anthropic-ai/claude-agent-sdk';
 const CODEX_PACKAGE = '@openai/codex';
 const REPO_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-export const UPDATE_CHECK_TOOLS = ['claude', 'codex', 'grok'];
+export const UPDATE_CHECK_TOOLS = ['claude', 'codex', 'grok', 'antigravity'];
 
 const VERSION_RE = /\d+\.\d+\.\d+/;
 
@@ -109,6 +110,18 @@ const PROBES = {
       command: 'grok update',
       note: 'New Grok tabs pick it up; open tabs keep the old version.',
       label: 'Grok CLI',
+    };
+  },
+  antigravity: async ({ runAntigravity = runAntigravityCommand } = {}) => {
+    const out = await runAntigravity(['--version'], { timeoutMs: 5000 });
+    const match = String(out || '').match(VERSION_RE);
+    if (!match) throw new Error('agy --version printed no version');
+    return {
+      current: match[0],
+      latest: match[0],
+      command: 'agy update',
+      note: 'New Antigravity tabs pick it up; open tabs keep the old version.',
+      label: 'Antigravity CLI',
     };
   },
 };
