@@ -1251,7 +1251,7 @@ function applyModelBadge(session) {
   } else if (session.effort) {
     // Other providers can advertise an effort capability without inheriting
     // Claude's thinking-budget terminology or defaults.
-    parts.push(`${session.effort} effort`);
+    parts.push(`${effortLabel(currentProvider, session.effort)} effort`);
   }
   modelBadge.textContent = parts.join(' · ');
   modelBadge.hidden = false;
@@ -1464,17 +1464,22 @@ function fillSettingsEffortSelect(provider) {
       advertisedEfforts,
     )
     : advertisedEfforts;
+  const filteredOptions = Array.isArray(options)
+    ? (dynamicModels && Array.isArray(modelEfforts)
+      ? options.filter((opt) => opt.value === '' || modelEfforts.includes(opt.value))
+      : options)
+    : null;
   const list = loadingCatalog
     ? [{ value: '', label: 'Loading supported efforts…' }]
-    : Array.isArray(options)
-    ? options
+    : Array.isArray(filteredOptions)
+    ? filteredOptions
     : Array.isArray(modelEfforts)
       ? [{ value: '', label: 'Default' }, ...modelEfforts.map((value) => ({ value, label: String(value) }))]
       : [];
   const defaultTitle = thinkingBudget
     ? CLAUDE_EFFORT_TITLE
     : Array.isArray(options)
-      ? 'Grok reasoning effort. Low is cheaper and faster. High / Extra high spend more on reasoning.'
+      ? `${providerCatalog.label(provider)} reasoning effort. Low is cheaper and faster. High / Extra high spend more on reasoning.`
       : `${providerCatalog.label(provider)} reasoning effort for this session.`;
   effortBtn.title = loadingCatalog
     ? `${providerCatalog.label(provider)} model effort choices are loading - please wait.`
@@ -2289,12 +2294,17 @@ function fillStartEffort() {
   const modelEfforts = launchConfig(provider).dynamicModels
     ? supportedEffortsForModel(startModelCatalog, startModelSelect.value, advertisedEfforts)
     : advertisedEfforts;
+  const filteredOptions = Array.isArray(options)
+    ? (launchConfig(provider).dynamicModels && Array.isArray(modelEfforts)
+      ? options.filter((opt) => opt.value === '' || modelEfforts.includes(opt.value))
+      : options)
+    : null;
   const genericEfforts = Array.isArray(modelEfforts)
     ? [{ value: '', label: 'Default effort' }, ...modelEfforts.map((value) => ({ value, label: String(value) }))]
     : [];
-  const list = grok ? options : generic ? genericEfforts : THINKING_BUDGET_PRESETS;
+  const list = grok ? filteredOptions : generic ? genericEfforts : THINKING_BUDGET_PRESETS;
   startEffortSelect.title = grok
-    ? 'Grok reasoning effort for this session. Low is cheaper and faster; High/Extra high spend more on reasoning.'
+    ? `${providerCatalog.label(provider)} reasoning effort for this session. Low is cheaper and faster; High/Extra high spend more on reasoning.`
     : generic
     ? `${providerCatalog.label(provider)} reasoning effort for this session.`
     : "Claude's thinking budget for this session - tokens it can spend reasoning before answering. Default lets the model decide (adaptive thinking on Opus 5/Sonnet 5/Fable 5); Off explicitly disables it.";
