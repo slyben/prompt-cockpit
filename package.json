@@ -1,9 +1,9 @@
 {
   "name": "prompt-cockpit",
-  "version": "0.3.4",
+  "version": "0.4.0",
   "private": true,
   "license": "MIT",
-  "description": "Browser cockpit for driving Claude Code, Grok, and Codex CLI sessions.",
+  "description": "Browser cockpit for driving Claude Code, Grok, Codex, and Antigravity CLI sessions.",
   "type": "module",
   "engines": {
     "node": ">=22.15.0"

@@ -2,6 +2,21 @@
 
 All notable changes to this project are documented here.
 
+## [0.4.0]
+- Antigravity: new fourth provider (`agy acp`), with resume and transcripts,
+  live model list, effort picker, plan quota, and MCP and plugin toggles. No
+  rewind, thinking budget, auto-continue or project-scoped always-allow
+- Terminal: a new view in the side pane shows each session's command output
+- Server console: press v to check for CLI and SDK updates; CLIs that are not
+  installed are left out, and the static update line at startup is gone
+- Settings: the gear button is available on the launcher screen
+- Command checks: the git add -A check is now off by default; saved choices
+  are kept
+- Effort: dropdowns with named levels only offer those the selected model
+  supports
+- Requires Node.js 22.15.0 or later
+- Dependencies: Claude Agent SDK 0.3.337
+
 ## [0.3.4]
 - Command checks: Cockpit blocks or asks before risky shell commands (sed -i,
   heredoc file writes, discarding git work, git add -A, kill by name, force
