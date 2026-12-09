@@ -89,6 +89,7 @@ test('descriptors own launch, history, and capability metadata', () => {
   assert.equal(typeof antigravity.listResumableSessions, 'function');
   assert.equal(typeof antigravity.fetchHistory, 'function');
   assert.equal(antigravity.capabilities.conversationFork, false);
+  assert.equal(antigravity.capabilities.autoContinue, true);
   assert.equal(antigravity.capabilities.projectPersistentApprovals, false);
   assert.deepEqual(providerDetails('antigravity').launch, {
     efforts: antigravity.efforts,

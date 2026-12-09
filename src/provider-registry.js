@@ -230,7 +230,7 @@ const PROVIDERS = Object.freeze({
       fileRewind: false,
       thinkingBudget: false,
       effort: true,
-      autoContinue: false,
+      autoContinue: true,
       mcpToggle: true,
       pluginToggleViaHandle: true,
       pluginToggleViaFile: false,

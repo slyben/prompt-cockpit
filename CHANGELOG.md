@@ -2,6 +2,9 @@
 
 All notable changes to this project are documented here.
 
+## [Unreleased]
+- Antigravity: auto-continue after a rate limit is now available
+
 ## [0.4.0]
 - Antigravity: new fourth provider (`agy acp`), with resume and transcripts,
   live model list, effort picker, plan quota, and MCP and plugin toggles. No
