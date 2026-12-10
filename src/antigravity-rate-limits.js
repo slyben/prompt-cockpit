@@ -1,12 +1,10 @@
 // Antigravity account quota via `agy usage --json`.
 import path from 'node:path';
-import { homedir } from 'node:os';
-import { parseJsonOutput, runAntigravityCommand } from './antigravity-cli.js';
+import { antigravityDataDir, parseJsonOutput, runAntigravityCommand } from './antigravity-cli.js';
 import { accountUsageCache } from './account-usage-cache.js';
 
 export function antigravityAccountUsageKey() {
-  const root = process.env.AGY_APP_DATA_DIR || path.join(homedir(), '.gemini', 'antigravity-cli');
-  return `antigravity:${path.resolve(root)}`;
+  return `antigravity:${path.resolve(antigravityDataDir())}`;
 }
 
 function parseResetMs(iso) {

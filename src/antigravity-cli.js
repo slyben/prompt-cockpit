@@ -1,5 +1,7 @@
 // Spawn `agy <args>` and collect stdout.
 import { spawn } from 'node:child_process';
+import { homedir } from 'node:os';
+import path from 'node:path';
 import {
   resolveAntigravitySpawn,
   assertSafeAntigravityArgs,
@@ -7,6 +9,10 @@ import {
 } from './antigravity-acp.js';
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+
+export function antigravityDataDir() {
+  return process.env.AGY_APP_DATA_DIR || path.join(homedir(), '.gemini', 'antigravity-cli');
+}
 
 export function parseJsonOutput(text) {
   const trimmed = String(text || '').trim();

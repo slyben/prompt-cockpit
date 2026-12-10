@@ -1,6 +1,11 @@
-// Resumable session discovery and transcript loading for Antigravity via `agy acp`.
-import { readFileSync } from 'node:fs';
+// Resumable session discovery and transcript loading for Antigravity via `agy acp`,
+// plus usage totals read from the transcripts agy keeps on disk.
+import { createReadStream, readFileSync } from 'node:fs';
+import { readdir, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { createInterface } from 'node:readline';
+import { antigravityDataDir } from './antigravity-cli.js';
 import { spawnAntigravityAgent, killAntigravityProcess } from './antigravity-acp.js';
 import { agyUpdateToMessages } from './antigravity-messages.js';
 
@@ -93,4 +98,60 @@ export async function fetchAntigravitySessionHistory(sessionId, cwd, {
     messages.push(...agyUpdateToMessages(update, sessionId, { model: loadedModel }));
   }
   return messages;
+}
+
+// One transcript per conversation, subagent conversations included.
+export async function listAllAntigravityTranscripts(dataDir = antigravityDataDir()) {
+  const brain = path.join(dataDir, 'brain');
+  let entries;
+  try {
+    entries = await readdir(brain, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const files = await Promise.all(entries.filter((entry) => entry.isDirectory()).map(async (entry) => {
+    const filePath = path.join(brain, entry.name, '.system_generated', 'logs', 'transcript.jsonl');
+    try {
+      return { filePath, mtimeMs: (await stat(filePath)).mtimeMs };
+    } catch {
+      return null; // conversation closed before its first turn
+    }
+  }));
+  return files.filter(Boolean);
+}
+
+// One row per model request: the entries carrying token counts. Their
+// `input_tokens` already excludes the cached part.
+export async function scanAntigravityUsageFile(filePath) {
+  const rows = [];
+  let firstTs = null;
+  let lastTs = null;
+  try {
+    for await (const line of createInterface({ input: createReadStream(filePath, { encoding: 'utf8' }) })) {
+      let entry;
+      try {
+        entry = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      const ts = Date.parse(entry.created_at);
+      if (Number.isFinite(ts)) {
+        if (firstTs == null || ts < firstTs) firstTs = ts;
+        if (lastTs == null || ts > lastTs) lastTs = ts;
+      }
+      if (entry.input_tokens === undefined && entry.output_tokens === undefined) continue;
+      rows.push({
+        ts: Number.isFinite(ts) ? ts : null,
+        model: entry.model || null,
+        usage: {
+          input_tokens: entry.input_tokens || 0,
+          output_tokens: entry.output_tokens || 0,
+          cache_read_input_tokens: entry.cache_read_tokens || 0,
+        },
+      });
+    }
+  } catch {
+    // Unreadable mid-stream: keep what was parsed.
+  }
+  return { rows, firstTs, lastTs };
 }

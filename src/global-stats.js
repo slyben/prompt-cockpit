@@ -2,9 +2,10 @@
 // NOT built on `~/.claude/stats-cache.json`, which only updates once
 // `/stats` has run in the terminal and can lag real usage. Instead
 // re-derives everything from local transcripts: Claude JSONL under
-// ~/.claude/projects, Grok updates.jsonl under ~/.grok/sessions, and Codex
-// rollout JSONL under ~/.codex/sessions, with thread/list activity as a
-// fallback for records that are no longer on disk.
+// ~/.claude/projects, Grok updates.jsonl under ~/.grok/sessions, Codex
+// rollout JSONL under ~/.codex/sessions (with thread/list activity as a
+// fallback for records that are no longer on disk), and Antigravity
+// transcripts under ~/.gemini/antigravity-cli/brain.
 import { createReadStream } from 'node:fs';
 import { createInterface } from 'node:readline';
 import path from 'node:path';
@@ -12,6 +13,8 @@ import { listAllSessionFiles } from './session-launcher.js';
 import { grokSessionsRoot, listAllGrokSessionFiles } from './grok-launcher.js';
 import { scanGrokUsageFile } from './grok-history.js';
 import { scanCodexUsageSessions } from './codex-history.js';
+import { antigravityDataDir } from './antigravity-cli.js';
+import { listAllAntigravityTranscripts, scanAntigravityUsageFile } from './antigravity-history.js';
 import { costForUsage } from './usage.js';
 import { safeListClaudeSubscriptions } from './claude-subscriptions.js';
 import { cachedScan, mapWithConcurrency, DEFAULT_SCAN_CONCURRENCY } from './scan-cache.js';
@@ -332,7 +335,7 @@ function trackRefresh(cache, inFlight, key, scanFn) {
   return tracked;
 }
 
-async function scanAllProviders(projectsDir, grokSessionsDir, scanCodex) {
+async function scanAllProviders(projectsDir, grokSessionsDir, scanCodex, antigravityDir) {
   const dirs = Array.isArray(projectsDir) ? projectsDir : [projectsDir];
   const claudeFiles = (await Promise.all(dirs.map(async (entry) => {
     const { dir, accounts } = typeof entry === 'string' ? { dir: entry } : entry;
@@ -362,11 +365,18 @@ async function scanAllProviders(projectsDir, grokSessionsDir, scanCodex) {
       // Codex missing or app-server down: keep Claude/Grok totals.
     }
   }
+  if (antigravityDir) {
+    const agyFiles = await listAllAntigravityTranscripts(antigravityDir);
+    scans.push(...await mapWithConcurrency(agyFiles, DEFAULT_SCAN_CONCURRENCY, async (f) => ({
+      ...await cachedScan(f.filePath, f.mtimeMs, scanAntigravityUsageFile),
+      provider: 'antigravity',
+    })));
+  }
   return scans;
 }
 
 export async function computeGlobalStats(projectsDirArg, {
-  range = 'all', now = Date.now(), grokSessionsDir, scanCodexSessions,
+  range = 'all', now = Date.now(), grokSessionsDir, scanCodexSessions, antigravityDataDir: agyDirArg,
 } = {}) {
   const isDefault = projectsDirArg === undefined;
   const projectsDir = isDefault ? defaultProjectsDirs() : projectsDirArg;
@@ -376,11 +386,15 @@ export async function computeGlobalStats(projectsDirArg, {
   const codexScan = scanCodexSessions === undefined
     ? (isDefault ? () => scanCodexUsageSessions() : null)
     : scanCodexSessions;
+  const agyDir = agyDirArg === undefined
+    ? (isDefault ? antigravityDataDir() : null)
+    : agyDirArg;
   const cacheable = isDefault
     && grokSessionsDir === undefined
-    && scanCodexSessions === undefined;
+    && scanCodexSessions === undefined
+    && agyDirArg === undefined;
   if (!cacheable) {
-    const scans = await scanAllProviders(projectsDir, grokDir, codexScan);
+    const scans = await scanAllProviders(projectsDir, grokDir, codexScan, agyDir);
     return aggregateGlobalStats(scans, { range, now });
   }
   // Aggregation uses a fresh Date.now() (not the possibly-stale `now`
@@ -389,7 +403,7 @@ export async function computeGlobalStats(projectsDirArg, {
   // route never passes an explicit `now` and the blocking first-ever-call
   // path runs immediately anyway.
   const scanFn = async () => {
-    const scans = await scanAllProviders(projectsDir, grokDir, codexScan);
+    const scans = await scanAllProviders(projectsDir, grokDir, codexScan, agyDir);
     return aggregateGlobalStats(scans, { range, now: Date.now() });
   };
   return getCachedStats(statsCache, statsInFlight, range, STATS_CACHE_TTL_MS, scanFn, now);
