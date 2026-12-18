@@ -1,0 +1,979 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import * as registry from '../src/session-registry.js';
+import { tempDir, initRepo, sessionFactory, scriptedWorker, jobCreated, deferred, taskCreated, ev, missingTranscripts, T0, MIN } from './superagent-helpers.mjs';
+import { createSuperagentStore } from '../src/superagent/store.js';
+import { createSuperagentConfig, defaultConfig, MILESTONE_1_PIPELINE, MILESTONE_2_PIPELINE } from '../src/superagent/config.js';
+import { RESULT_FILE, artifactPaths, attemptDir } from '../src/superagent/results.js';
+import { createWorktree, defaultGit, slugify } from '../src/superagent/worktree.js';
+import { createSuperagent, TICK_MS } from '../src/superagent/index.js';
+import { workflowsDir } from '../src/superagent/workflows.js';
+import { jobDetail } from '../src/superagent/view-model.js';
+
+const quiet = () => {};
+const gitIn = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+const branchExists = (repo, branch) => {
+  try {
+    gitIn(repo, 'show-ref', '--verify', '--quiet', `refs/heads/${branch}`);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+async function harness({ configJson = {}, ...over } = {}) {
+  registry._reset();
+  const root = await tempDir('sa-index-');
+  const repo = path.join(root, 'repo');
+  const baseSha = await initRepo(repo);
+  const configFile = path.join(root, 'config.json');
+  await fs.writeFile(configFile, JSON.stringify({ allowUnattendedWorkers: true, ...(typeof configJson === 'function' ? configJson(repo) : configJson) }));
+  const jobsRoot = path.join(root, 'jobs');
+  const worktreesRoot = path.join(root, 'worktrees');
+  const globalWorkflows = path.join(root, 'workflows');
+  const clock = { t: T0 };
+
+  async function build({ storeOpts = {}, ...opts } = {}) {
+    const store = createSuperagentStore({ rootDir: jobsRoot, now: () => clock.t, logImpl: quiet, ...storeOpts });
+    const config = createSuperagentConfig({ filePath: configFile, home: root });
+    await config.load();
+    const factory = sessionFactory(registry);
+    const sa = createSuperagent({
+      registry: factory.registry,
+      store,
+      config,
+      worktreesRoot,
+      now: () => clock.t,
+      setIntervalImpl: () => 'timer',
+      clearIntervalImpl: () => {},
+      stopTickDeadlineMs: 20,
+      logImpl: quiet,
+      platform: 'linux',
+      workflowDirs: { builtin: workflowsDir(), global: globalWorkflows },
+      transcripts: missingTranscripts(),
+      ...opts,
+    });
+    const events = (jobId) => readFileSync(path.join(jobsRoot, jobId, 'events.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+    const inputs = () => [...factory.impls.values()].flatMap((impl) => impl.allInputs ?? []);
+    return {
+      root, repo, baseSha, jobsRoot, worktreesRoot, globalWorkflows, configFile, clock, store, config, factory, sa, events, inputs,
+      dirFor: (job, attemptId) => attemptDir(job.repos[0].worktree, { jobId: job.jobId, phase: 'spec', task: null, attemptId }),
+      started: (jobId) => events(jobId).filter((e) => e.type === 'attempt-started'),
+      async restart(opts2 = {}) {
+        registry._reset();
+        return build(opts2);
+      },
+    };
+  }
+  return build(over);
+}
+
+// Plays the spec-writer: writes the spec in the worktree (a ledger job commits
+// no artifact) and publishes a valid result.json via result.json.tmp + rename.
+async function publishSpec(job, attempt) {
+  const wt = job.repos[0].worktree;
+  const rel = artifactPaths(job).spec;
+  await fs.mkdir(path.dirname(path.join(wt, ...rel.split('/'))), { recursive: true });
+  await fs.writeFile(path.join(wt, ...rel.split('/')), '# Hello design\n');
+  await fs.mkdir(attempt.dir, { recursive: true });
+  const body = {
+    jobId: job.jobId,
+    phaseId: 'spec',
+    taskId: null,
+    attemptId: attempt.attemptId,
+    status: 'done',
+    artifacts: [rel],
+    summary: 'Wrote the hello design.',
+    question: null,
+  };
+  await fs.writeFile(path.join(attempt.dir, `${RESULT_FILE}.tmp`), JSON.stringify(body));
+  await fs.rename(path.join(attempt.dir, `${RESULT_FILE}.tmp`), path.join(attempt.dir, RESULT_FILE));
+}
+
+function rejectionSpy() {
+  const seen = [];
+  const on = (reason) => seen.push(reason);
+  process.on('unhandledRejection', on);
+  return {
+    seen,
+    async stop() {
+      await new Promise((resolve) => setImmediate(resolve));
+      await new Promise((resolve) => setImmediate(resolve));
+      process.off('unhandledRejection', on);
+    },
+  };
+}
+
+const create = (h, over = {}) => h.sa.createJob({ title: 'Add hello', idea: 'Add hello.txt', primaryRepo: h.repo, fixture: 'milestone-1', ...over });
+
+
+
+
+
+const until = async (cond, what) => {
+  for (let i = 0; i < 200; i++) {
+    if (await cond()) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error(`timed out waiting for ${what}`);
+};
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+const createM2 = (h, over = {}) => create(h, { fixture: 'milestone-2', ...over });
+
+let synthetic = 0;
+const syntheticId = () => `${(++synthetic).toString(16).padStart(8, '0')}-0000-4000-8000-000000000000`;
+
+// Records a finished attempt straight into the store, as if a worker had run.
+async function recordAttempt(h, job, { phase, purpose = 'author', round = null, final = false, task = null, outcome = 'done', feedbackRound = 0, ...end }) {
+  const attemptId = syntheticId();
+  await h.store.append(job.jobId, { type: 'attempt-started', attemptId, phase, task, role: 'stand-in', model: 'claude-opus-5-5', n: 1, recovery: false, previousAttemptId: null, dir: null, purpose, round, final, ...(feedbackRound > 0 && { feedbackRound }) });
+  await h.store.append(job.jobId, { type: 'attempt-ended', attemptId, outcome, ...end });
+  return attemptId;
+}
+
+const M2_STEPS = {
+  spec: (h, job) => recordAttempt(h, job, { phase: 'spec' }),
+  'spec-review': (h, job) => h.store.append(job.jobId, ev.phaseCompleted('spec-review', 1)),
+  plan: (h, job) => recordAttempt(h, job, { phase: 'plan' }),
+  'plan-review': (h, job) => h.store.append(job.jobId, ev.phaseCompleted('plan-review', 1)),
+  implement: async (h, job) => {
+    await h.store.append(job.jobId, ev.tasksLoaded([taskCreated('T1')]));
+    await h.store.append(job.jobId, ev.phaseCompleted('implement', 1));
+  },
+};
+
+async function advanceTo(h, job, phaseId) {
+  while (h.store.get(job.jobId).phaseId !== phaseId) await M2_STEPS[h.store.get(job.jobId).phaseId](h, job);
+}
+
+const BLOCKER = { id: 'B1', severity: 'blocker', text: 'the spec omits error handling' };
+const MAJOR = { id: 'M1', severity: 'major', text: 'name the config file' };
+
+// Three review rounds whose fixes decline both findings, then one verifier.
+async function reviewToVerdict(h, job, verified) {
+  for (let round = 1; round <= 3; round++) {
+    await recordAttempt(h, job, { phase: 'spec-review', purpose: 'review', round, verdict: 'changes', findings: [BLOCKER, MAJOR] });
+    await recordAttempt(h, job, {
+      phase: 'spec-review',
+      purpose: 'fix',
+      round,
+      final: round === 3,
+      findings: [{ ...BLOCKER, disposition: 'declined: out of scope' }, { ...MAJOR, disposition: 'declined: kept as is' }],
+    });
+  }
+  await recordAttempt(h, job, { phase: 'spec-review', purpose: 'verify', verified: [{ id: 'B1', verified, evidence: 'src/app.js:12 throws on a missing file' }] });
+}
+
+function failingAppendOpen() {
+  const arm = { next: false };
+  const openImpl = async (file, flags) => {
+    const fh = await fs.open(file, flags);
+    if (flags !== 'a' || !arm.next) return fh;
+    arm.next = false;
+    return {
+      write: (buf) => fh.write(buf),
+      datasync: async () => {
+        await fh.datasync();
+        throw new Error('injected datasync failure');
+      },
+      close: () => fh.close(),
+    };
+  };
+  return { arm, openImpl };
+}
+
+const noJobDirs = async (jobsRoot) => {
+  const entries = await fs.readdir(jobsRoot).catch((err) => (err.code === 'ENOENT' ? [] : Promise.reject(err)));
+  assert.deepEqual(entries, []);
+};
+
+const writeTasksFile = async (job, text) => {
+  const file = path.join(job.repos[0].worktree, ...artifactPaths(job).tasks.split('/'));
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.writeFile(file, text);
+};
+
+
+
+const plainFolder = async (h) => {
+  const plain = path.join(h.root, 'plain');
+  await fs.mkdir(plain, { recursive: true });
+  return plain;
+};
+
+
+
+// --- Plan 7: jobs are created from a workflow ---
+
+const NOTE_PROMPT = '# Note writer\n\nNOTE-WRITER-MARKER\n';
+const QUICK = {
+  format: 1,
+  id: 'quick',
+  name: 'Quick note',
+  artifacts: { note: 'docs/notes/{date}-{slug}.md' },
+  phases: [
+    { phase: 'write', kind: 'author', role: 'note-writer', inputs: ['idea'], outputs: ['note'] },
+    { phase: 'accept', kind: 'human', inputs: ['note'] },
+  ],
+  roles: { 'note-writer': { prompt: 'prompts/note-writer.md', model: 'claude-sonnet-5-5', maxTurns: 12 } },
+};
+
+async function writeWorkflow(dir, doc, { file = `${doc.id}.json`, prompts = { 'note-writer.md': NOTE_PROMPT } } = {}) {
+  await fs.mkdir(path.join(dir, 'prompts'), { recursive: true });
+  await fs.writeFile(path.join(dir, file), JSON.stringify(doc));
+  for (const [name, text] of Object.entries(prompts)) await fs.writeFile(path.join(dir, 'prompts', name), text);
+}
+
+const projectWorkflows = (repo) => path.join(repo, '.superpowers', 'superagent', 'workflows');
+const createFrom = (h, workflow, over = {}) => create(h, { fixture: null, workflow, ...over });
+// As a pre-Plan-7 config.json wrote it: no `test` flag.
+const shortPipeline = () => defaultConfig().pipeline.map(({ test, ...p }) => (p.phase === 'spec-review' ? { ...p, maxRounds: 1 } : p));
+
+
+
+
+
+
+
+
+
+
+
+
+// The win32 guard's arithmetic, written out independently of index.js:
+// <root>/<slug>/primary/.superpowers/superagent/<jobId>/attempts/<phase>
+// [/<12-char task>]/<36-char attempt id>/result.json.tmp. milestone-1's
+// longest phase is spec; milestone-2's is implement with a task segment.
+const FIXED_JOB = '0123abcd-0000-4000-8000-000000000000';
+const M1_LONGEST = ['spec'];
+const M2_LONGEST = ['implement', 'f'.repeat(12)];
+const longestPath = (root, slug, segments) => path.join(path.resolve(root), slug, 'primary', '.superpowers', 'superagent', FIXED_JOB, 'attempts', ...segments, 'f'.repeat(36), 'result.json.tmp').length;
+// A root under the harness's temp dir for which the longest path is `length`.
+const rootFor = (base, slug, segments, length) => {
+  const pad = length - longestPath(base, slug, segments) - 1;
+  assert.ok(pad > 0, 'the temp dir leaves room for the boundary root');
+  const root = path.join(base, 'w'.repeat(pad));
+  assert.equal(longestPath(root, slug, segments), length);
+  return root;
+};
+const win32 = (worktreesRoot) => harness({ platform: 'win32', worktreesRoot, idImpl: () => FIXED_JOB });
+
+
+
+test('createJob on win32 with a 59-character worktrees root (the default COCKPIT_HOME here) accepts milestone-2 with a normal title', async (t) => {
+  const probe = await harness();
+  const pad = 59 - path.resolve(probe.root).length - 1;
+  if (pad < 1) {
+    t.skip(`the temp dir ${probe.root} is longer than a 59-character root`);
+    return;
+  }
+  try {
+    const root = path.join(path.resolve(probe.root), 'w'.repeat(pad));
+    assert.equal(root.length, 59);
+    const title = 'Add a hello endpoint and wire it into the router with tests';
+    const h = await win32(root);
+    const job = await createM2(h, { title });
+    assert.equal(job.state, 'running');
+    const maxBase = 259 - longestPath(root, '-0123abcd', M2_LONGEST);
+    assert.ok(maxBase >= 30 && maxBase < 40, `${maxBase} title characters fit`);
+    assert.equal(job.slug, slugify(title, FIXED_JOB, maxBase));
+    assert.ok(longestPath(root, job.slug, M2_LONGEST) <= 259);
+  } finally { registry._reset(); }
+});
+
+test('createJob on win32 refuses a root too long for an 8-character title, writing nothing', async () => {
+  try {
+    const probe = await harness();
+    // Seven title characters would fit: one short of the minimum.
+    const tight = await win32(rootFor(probe.root, '-0123abcd', M1_LONGEST, 259 - 7));
+    await assert.rejects(create(tight), { code: 'ERR_PATH_TOO_LONG', length: 260, limit: 259 });
+    await noJobDirs(tight.jobsRoot);
+
+    const longRoot = path.join(probe.root, 'x'.repeat(150), 'worktrees');
+    const long = await win32(longRoot);
+    await assert.rejects(create(long), (err) => {
+      assert.equal(err.code, 'ERR_PATH_TOO_LONG');
+      assert.match(err.message, /COCKPIT_HOME/);
+      return true;
+    });
+    await noJobDirs(long.jobsRoot);
+    assert.deepEqual(long.sa.listJobs(), []);
+
+    // Off win32 the preflight is skipped and the job is created (on a Windows
+    // host its provisioning then fails on the real path limit).
+    const elsewhere = await harness({ worktreesRoot: longRoot });
+    assert.ok(['running', 'failed'].includes((await create(elsewhere)).state));
+    assert.equal((await elsewhere.store.listJobIds()).length, 1);
+  } finally { registry._reset(); }
+});
+
+test('tick: a finished review loop appends phase-completed and the phase index advances', async () => {
+  try {
+    const h = await harness();
+    const job = await createM2(h);
+    await advanceTo(h, job, 'spec-review');
+    await recordAttempt(h, job, { phase: 'spec-review', purpose: 'review', round: 1, verdict: 'approve', findings: [] });
+    await h.sa.tick();
+    const last = h.events(job.jobId).at(-1);
+    assert.equal(last.type, 'phase-completed');
+    assert.deepEqual({ phase: last.phase, visit: last.visit, unresolved: last.unresolved, verification: last.verification }, { phase: 'spec-review', visit: 1, unresolved: [], verification: [] });
+    const got = h.sa.getJob(job.jobId);
+    assert.equal(got.phaseIndex, 2);
+    assert.equal(got.phaseId, 'plan');
+    assert.deepEqual(got.completions, [{ phase: 'spec-review', visit: 1, unresolved: [], verification: [] }]);
+    assert.equal(h.started(job.jobId).length, 2, 'the completing tick launches nothing');
+    await h.sa.stop();
+  } finally { registry._reset(); }
+});
+
+test('tick: load-tasks appends tasks-loaded once; an invalid tasks.json parks the job needs-you stuck with the errors', async () => {
+  try {
+    const h = await harness();
+    const job = await createM2(h);
+    await advanceTo(h, job, 'implement');
+    await writeTasksFile(job, JSON.stringify([{ id: 'T1', title: 'One', repos: ['primary'], dependsOn: [], acceptance: 'it works', verify: '' }]));
+    await h.sa.tick();
+    const loaded = () => h.events(job.jobId).filter((e) => e.type === 'tasks-loaded');
+    assert.equal(loaded().length, 1);
+    assert.deepEqual(loaded()[0].tasks, [taskCreated('T1', { title: 'One' })]);
+    assert.deepEqual(h.sa.getJob(job.jobId).tasks, [taskCreated('T1', { title: 'One' })]);
+
+    await h.sa.tick();
+    assert.equal(loaded().length, 1);
+    const launched = h.started(job.jobId).at(-1);
+    assert.deepEqual([launched.phase, launched.task, launched.purpose], ['implement', 'T1', 'implement']);
+    await h.sa.stop();
+
+    const missing = await harness();
+    const missingJob = await createM2(missing);
+    await advanceTo(missing, missingJob, 'implement');
+    await missing.sa.tick();
+    const parked = missing.events(missingJob.jobId).at(-1);
+    assert.deepEqual([parked.type, parked.reason, parked.detail.why], ['needs-you', 'stuck', 'tasks-invalid']);
+    assert.equal(parked.detail.errors.length, 1);
+    assert.match(parked.detail.errors[0], /tasks\.json/);
+    assert.equal(missing.sa.getJob(missingJob.jobId).state, 'needs-you');
+
+    const bad = await harness();
+    const badJob = await createM2(bad);
+    await advanceTo(bad, badJob, 'implement');
+    await writeTasksFile(badJob, '{"id":"T1"}');
+    await bad.sa.tick();
+    const invalid = bad.events(badJob.jobId).at(-1);
+    assert.deepEqual([invalid.type, invalid.reason, invalid.detail], ['needs-you', 'stuck', { why: 'tasks-invalid', errors: ['tasks.json must be a JSON array'] }]);
+    assert.equal(bad.events(badJob.jobId).filter((e) => e.type === 'tasks-loaded').length, 0);
+    assert.equal(bad.sa.getJob(badJob.jobId).tasks, null);
+  } finally { registry._reset(); }
+});
+
+test('tick: a tasks.json read error other than a missing file is logged and retried, not parked', async () => {
+  try {
+    const logs = [];
+    const h = await harness({ logImpl: (line) => logs.push(line) });
+    const job = await createM2(h);
+    await advanceTo(h, job, 'implement');
+    // A directory where the file should be: readFile fails with EISDIR.
+    const file = path.join(job.repos[0].worktree, ...artifactPaths(job).tasks.split('/'));
+    await fs.mkdir(file, { recursive: true });
+    const before = h.events(job.jobId).length;
+    await h.sa.tick();
+    assert.equal(h.events(job.jobId).length, before, 'nothing appended');
+    assert.equal(h.sa.getJob(job.jobId).state, 'running');
+    assert.ok(logs.some((line) => /tick failed for job/.test(line) && /EISDIR/.test(line)), logs.join('\n'));
+
+    await fs.rm(file, { recursive: true });
+    await writeTasksFile(job, JSON.stringify([{ id: 'T1', title: 'One', repos: ['primary'], dependsOn: [], acceptance: 'it works', verify: '' }]));
+    await h.sa.tick();
+    assert.equal(h.events(job.jobId).at(-1).type, 'tasks-loaded');
+    await h.sa.stop();
+  } finally { registry._reset(); }
+});
+
+test('tick: route-test-failure appends one test-routed event; replaying the tick after a rejected-but-landed append appends nothing more', async () => {
+  const spy = rejectionSpy();
+  try {
+    const { arm, openImpl } = failingAppendOpen();
+    const h = await harness({ storeOpts: { openImpl } });
+    const job = await createM2(h);
+    await advanceTo(h, job, 'test');
+    const findings = [{ id: 'F1', severity: 'major', text: 'GET /hello returns 500' }];
+    const testAttempt = await recordAttempt(h, job, { phase: 'test', purpose: 'test', outcome: 'failed', reason: 'failed', signature: 'failed|tests fail', findings });
+
+    arm.next = true;
+    await h.sa.tick();
+    assert.equal(arm.next, false, 'the injected failure fired');
+    const routed = () => h.events(job.jobId).filter((e) => e.type === 'test-routed');
+    assert.equal(routed().length, 1);
+    assert.equal(routed()[0].attemptId, testAttempt);
+    const short = testAttempt.slice(0, 8);
+    assert.deepEqual(routed()[0].task, {
+      id: `F-${short}`,
+      title: `Fix test failures from attempt ${short}`,
+      repos: ['primary'],
+      dependsOn: [],
+      acceptance: 'GET /hello returns 500',
+      verify: '',
+      origin: 'test',
+      fromAttemptId: testAttempt,
+    });
+    const got = h.sa.getJob(job.jobId);
+    assert.equal(got.phaseId, 'implement');
+    assert.equal(got.visits.implement, 2);
+    assert.equal(got.tasks.filter((t) => t.fromAttemptId === testAttempt).length, 1);
+
+    await h.sa.tick();
+    await h.sa.tick();
+    assert.equal(routed().length, 1);
+    await h.sa.stop();
+  } finally {
+    await spy.stop();
+    registry._reset();
+  }
+  assert.deepEqual(spy.seen, []);
+});
+
+test('getJob exposes completions with unresolved findings and verifier evidence after a restart', async () => {
+  try {
+    const h = await harness();
+    const job = await createM2(h);
+    await advanceTo(h, job, 'spec-review');
+    await reviewToVerdict(h, job, false);
+    await h.sa.tick();
+    assert.equal(h.events(job.jobId).at(-1).type, 'phase-completed');
+    await h.sa.stop();
+
+    const fresh = await h.restart();
+    await fresh.sa.start();
+    const got = fresh.sa.getJob(job.jobId);
+    const evidence = 'src/app.js:12 throws on a missing file';
+    assert.deepEqual(got.completions, [{
+      phase: 'spec-review',
+      visit: 1,
+      unresolved: [{ ...BLOCKER, status: 'disputed-not-verified' }, { ...MAJOR, status: 'declined' }],
+      verification: [{ id: 'B1', verified: false, evidence }],
+    }]);
+    assert.deepEqual(got.visits, { spec: 1, 'spec-review': 1, plan: 1 });
+    assert.equal(got.tasks, null);
+    const review = got.attempts.filter((a) => a.phase === 'spec-review');
+    assert.deepEqual(review.map((a) => [a.purpose, a.round, a.final]), [
+      ['review', 1, false], ['fix', 1, false], ['review', 2, false], ['fix', 2, false], ['review', 3, false], ['fix', 3, true], ['verify', null, false],
+    ]);
+    assert.equal(review[0].verdict, 'changes');
+    assert.deepEqual(review[0].findings, [BLOCKER, MAJOR]);
+    assert.deepEqual(review.at(-1).verified, [{ id: 'B1', verified: false, evidence }]);
+    const listed = fresh.sa.listJobs().find((j) => j.jobId === job.jobId);
+    assert.deepEqual(listed.completions, got.completions);
+    assert.deepEqual(listed.attempts, got.attempts);
+    await fresh.sa.stop();
+  } finally { registry._reset(); }
+});
+
+test('a verified blocker parks the job needs-you with the blocker text and evidence', async () => {
+  try {
+    const h = await harness();
+    const job = await createM2(h);
+    await advanceTo(h, job, 'spec-review');
+    await reviewToVerdict(h, job, true);
+    const verifyId = h.store.get(job.jobId).attempts.at(-1).attemptId;
+    await h.sa.tick();
+    const last = h.events(job.jobId).at(-1);
+    assert.equal(last.type, 'needs-you');
+    assert.equal(last.reason, 'question');
+    assert.deepEqual(last.detail, {
+      kind: 'blocker',
+      text: `The verifier confirmed blocker B1: ${BLOCKER.text}`,
+      evidence: 'B1: src/app.js:12 throws on a missing file',
+      attemptId: verifyId,
+      phase: 'spec-review',
+      task: null,
+    });
+    const got = h.sa.getJob(job.jobId);
+    assert.equal(got.state, 'needs-you');
+    assert.equal(got.completions.length, 0);
+    assert.equal(got.phaseId, 'spec-review');
+  } finally { registry._reset(); }
+});
+
+const lineCount = (h, jobId) => readFileSync(path.join(h.jobsRoot, jobId, 'events.jsonl'), 'utf8').split('\n').filter(Boolean).length;
+
+test('createJob makes a plain folder and a repo with no commits into repos with a first commit', async () => {
+  try {
+    const logs = [];
+    const h = await harness({ logImpl: (line) => logs.push(line) });
+    const git = (cwd, ...args) => execFileSync('git', ['-c', 'core.fsmonitor=false', ...args], { cwd, encoding: 'utf8' }).trim();
+    const plain = path.join(h.root, 'plain');
+    await fs.mkdir(path.join(plain, 'notes'), { recursive: true });
+    await fs.writeFile(path.join(plain, 'notes', 'a.md'), 'a\n');
+    const unborn = path.join(h.root, 'unborn');
+    await initRepo(unborn, { commit: false });
+    const job = await create(h, { primaryRepo: plain, additionalRepos: [unborn] });
+    assert.equal(git(plain, 'ls-files'), 'notes/a.md');
+    assert.deepEqual(git(unborn, 'ls-files').split('\n').sort(), ['.gitignore', 'README.md']);
+    for (const folder of [plain, unborn]) assert.equal(git(folder, 'log', '--format=%s'), 'Initial commit');
+    const made = h.events(job.jobId).filter((e) => e.type === 'worktree-created');
+    assert.deepEqual(made.map((e) => e.repo), ['primary', 'unborn']);
+    assert.equal(await fs.readFile(path.join(made[0].worktree, 'notes', 'a.md'), 'utf8'), 'a\n');
+    assert.equal(await fs.readFile(path.join(made[1].worktree, 'README.md'), 'utf8'), '# test\n');
+    assert.ok(logs.some((l) => l.includes(`ran git init in ${path.resolve(plain)}`)), logs.join('\n'));
+    assert.ok(!logs.some((l) => l.includes(`ran git init in ${path.resolve(unborn)}`)), 'an existing repo is not re-initialised');
+  } finally { registry._reset(); }
+});
+
+test('createJob refuses a bad folder before the job exists', async () => {
+  try {
+    const h = await harness();
+    const unborn = path.join(h.root, 'unborn');
+    await initRepo(unborn, { commit: false });
+    const inner = path.join(unborn, 'inner');
+    await fs.mkdir(inner);
+    await assert.rejects(create(h, { additionalRepos: [inner] }), (err) => err.code === 'ERR_NO_COMMITS');
+    assert.throws(() => execFileSync('git', ['-c', 'core.fsmonitor=false', 'rev-parse', '--verify', '--quiet', 'HEAD'], { cwd: unborn, stdio: 'ignore' }), 'a folder inside a parent repo with no commits gets no commit');
+    assert.deepEqual(h.sa.listJobs(), []);
+    await noJobDirs(h.jobsRoot);
+    assert.equal(existsSync(h.worktreesRoot), false);
+  } finally { registry._reset(); }
+});
+
+test('createJob refuses the same repo twice before the job exists', async () => {
+  try {
+    const h = await harness();
+    await assert.rejects(create(h, { additionalRepos: [h.repo] }), (err) => {
+      assert.equal(err.code, 'ERR_DUPLICATE_REPO');
+      assert.equal(err.message, `superagent: ${path.resolve(h.repo)} is the same repository as ${path.resolve(h.repo)}`);
+      return true;
+    });
+    const sub = path.join(h.repo, 'sub');
+    await fs.mkdir(sub);
+    await assert.rejects(create(h, { additionalRepos: [sub] }), { code: 'ERR_DUPLICATE_REPO' });
+    const lib = path.join(h.root, 'lib');
+    await initRepo(lib);
+    await fs.mkdir(path.join(lib, 'inner'));
+    await assert.rejects(create(h, { additionalRepos: [lib, path.join(lib, 'inner')] }), { code: 'ERR_DUPLICATE_REPO' });
+    assert.deepEqual(h.sa.listJobs(), []);
+    await noJobDirs(h.jobsRoot);
+    assert.equal(existsSync(h.worktreesRoot), false);
+  } finally { registry._reset(); }
+});
+
+test('repeated answer, accept and stop append nothing', async () => {
+  try {
+    const h = await harness();
+    const job = await create(h);
+    await h.store.append(job.jobId, { type: 'needs-you', reason: 'question', detail: { attemptId: 'a1', question: 'Which file?' } });
+    assert.equal((await h.sa.answerQuestion(job.jobId, 'hello.txt')).state, 'running');
+    let lines = lineCount(h, job.jobId);
+    await assert.rejects(h.sa.answerQuestion(job.jobId, 'hello.txt'), { code: 'ERR_INVALID_STATE' });
+    assert.equal(lineCount(h, job.jobId), lines);
+
+    await h.store.append(job.jobId, { type: 'needs-you', reason: 'ready-to-try', detail: null });
+    assert.equal((await h.sa.accept(job.jobId)).state, 'done');
+    lines = lineCount(h, job.jobId);
+    await assert.rejects(h.sa.accept(job.jobId), { code: 'ERR_INVALID_STATE' });
+    assert.equal(lineCount(h, job.jobId), lines);
+
+    const other = await create(h);
+    const stopped = await h.sa.stopJob(other.jobId);
+    assert.equal(stopped.state, 'stopped');
+    lines = lineCount(h, other.jobId);
+    const again = await h.sa.stopJob(other.jobId);
+    assert.equal(again.state, 'stopped');
+    assert.equal(again.lastSeq, stopped.lastSeq);
+    assert.equal(lineCount(h, other.jobId), lines);
+    await h.sa.stop();
+  } finally { registry._reset(); }
+});
+
+test('retryJob resumes a stuck job from its last attempt, with handoff.md and the note; anything else is refused', async () => {
+  try {
+    const h = await harness();
+    const job = await create(h);
+    const phase = job.phaseId;
+    const dir = path.join(h.root, 'attempt-a1');
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(path.join(dir, 'handoff.md'), 'next steps');
+    await h.store.append(job.jobId, { type: 'attempt-started', attemptId: 'a1', phase, task: null, role: 'r', model: 'm', n: 1, recovery: false, previousAttemptId: null, dir });
+    await h.store.append(job.jobId, { type: 'attempt-ended', attemptId: 'a1', outcome: 'failed', reason: 'failed', signature: 'failed|x' });
+
+    await assert.rejects(h.sa.retryJob(job.jobId, {}), { code: 'ERR_INVALID_STATE' });
+    await h.store.append(job.jobId, { type: 'needs-you', reason: 'stuck', detail: { phase, task: null, why: 'router-failed' } });
+    const seq = h.store.get(job.jobId).needsYouSeq;
+    let lines = lineCount(h, job.jobId);
+    await assert.rejects(h.sa.retryJob(job.jobId, { needsYouSeq: seq - 1 }), { code: 'ERR_INVALID_STATE' });
+    await assert.rejects(h.sa.retryJob(job.jobId, { needsYouSeq: seq, note: 'x'.repeat(4001) }), { code: 'ERR_INVALID_ANSWER' });
+    await assert.rejects(h.sa.retryJob(job.jobId, { needsYouSeq: seq, note: 5 }), { code: 'ERR_INVALID_ANSWER' });
+    assert.equal(lineCount(h, job.jobId), lines);
+
+    const retried = await h.sa.retryJob(job.jobId, { needsYouSeq: seq, note: '  from code only  ' });
+    assert.equal(retried.state, 'running');
+    assert.deepEqual(retried.retries.map(({ needsYouSeq, phase: p, task, fromAttemptId, handoff, note }) => ({ needsYouSeq, p, task, fromAttemptId, handoff, note })), [
+      { needsYouSeq: seq, p: phase, task: null, fromAttemptId: 'a1', handoff: path.join(dir, 'handoff.md'), note: 'from code only' },
+    ]);
+    assert.equal(retried.attempts[0].retried, true);
+    lines = lineCount(h, job.jobId);
+    await assert.rejects(h.sa.retryJob(job.jobId, { needsYouSeq: seq }), { code: 'ERR_INVALID_STATE' });
+    assert.equal(lineCount(h, job.jobId), lines);
+
+    await fs.rm(path.join(dir, 'handoff.md'));
+    await h.store.append(job.jobId, { type: 'needs-you', reason: 'stuck', detail: { phase, task: null, why: 'attempt-cap' } });
+    const again = await h.sa.retryJob(job.jobId, { note: '   ' });
+    assert.deepEqual([again.retries[1].handoff, again.retries[1].note, again.retries[1].fromAttemptId], [null, null, 'a1']);
+    await h.sa.stop();
+  } finally { registry._reset(); }
+});
+
+test('renameJob changes the title in any state, keeps slug and branch, and refuses an empty or too-long title', async () => {
+  try {
+    const h = await harness();
+    const job = await create(h);
+    let lines = lineCount(h, job.jobId);
+    await assert.rejects(h.sa.renameJob(job.jobId, '   '), { code: 'ERR_INVALID_REQUEST' });
+    await assert.rejects(h.sa.renameJob(job.jobId, 'x'.repeat(201)), { code: 'ERR_INVALID_REQUEST' });
+    await assert.rejects(h.sa.renameJob(job.jobId, 7), { code: 'ERR_INVALID_REQUEST' });
+    await assert.rejects(h.sa.renameJob('nope', 'x'), { code: 'ERR_UNKNOWN_JOB' });
+    assert.equal(lineCount(h, job.jobId), lines);
+
+    const renamed = await h.sa.renameJob(job.jobId, '  Fix the CSV header  ');
+    assert.equal(renamed.title, 'Fix the CSV header');
+    assert.deepEqual([renamed.slug, renamed.branch], [job.slug, job.branch]);
+    lines = lineCount(h, job.jobId);
+    assert.equal((await h.sa.renameJob(job.jobId, 'Fix the CSV header')).title, 'Fix the CSV header');
+    assert.equal(lineCount(h, job.jobId), lines, 'the same title appends nothing');
+
+    await h.sa.stopJob(job.jobId);
+    const late = await h.sa.renameJob(job.jobId, 'x'.repeat(200));
+    assert.deepEqual([late.state, late.title.length], ['stopped', 200]);
+    await h.sa.stop();
+  } finally { registry._reset(); }
+});
+
+test('an answer or accept for a needs-you the job has left is refused and appends nothing', async () => {
+  try {
+    const h = await harness();
+    const job = await create(h);
+    await h.store.append(job.jobId, { type: 'needs-you', reason: 'question', detail: { attemptId: 'a1', question: 'Which file?' } });
+    const first = h.store.get(job.jobId).needsYouSeq;
+    await h.store.append(job.jobId, { type: 'needs-you', reason: 'question', detail: { attemptId: 'a2', question: 'Which folder?' } });
+    const second = h.store.get(job.jobId).needsYouSeq;
+    assert.notEqual(first, second);
+
+    let lines = lineCount(h, job.jobId);
+    await assert.rejects(h.sa.answerQuestion(job.jobId, 'hello.txt', { needsYouSeq: first }), { code: 'ERR_INVALID_STATE' });
+    assert.equal(lineCount(h, job.jobId), lines);
+    const answered = await h.sa.answerQuestion(job.jobId, 'src/', { needsYouSeq: second });
+    assert.deepEqual(answered.answers.map((a) => [a.forAttemptId, a.answer]), [['a2', 'src/']]);
+
+    await h.store.append(job.jobId, { type: 'needs-you', reason: 'ready-to-try', detail: null });
+    const ready = h.store.get(job.jobId).needsYouSeq;
+    lines = lineCount(h, job.jobId);
+    await assert.rejects(h.sa.accept(job.jobId, { needsYouSeq: second }), { code: 'ERR_INVALID_STATE' });
+    assert.equal(lineCount(h, job.jobId), lines);
+    assert.equal((await h.sa.accept(job.jobId, { needsYouSeq: ready })).state, 'done');
+    await h.sa.stop();
+  } finally { registry._reset(); }
+});
+
+// A two-repo worktree job at ready-to-try. `failRename(args, cwd)` returning
+// true makes that `git branch -m` fail.
+async function readyTwoRepoJob({ failRename = () => false } = {}) {
+  const extra = path.join(await tempDir('sa-index-rename-'), 'lib');
+  await initRepo(extra);
+  const git = async (args, opts) => {
+    if (args[0] === 'branch' && args[1] === '-m' && failRename(args, path.resolve(opts.cwd))) return { code: 128, stdout: '', stderr: 'fatal: injected' };
+    return defaultGit(args, opts);
+  };
+  const h = await harness({ git });
+  const job = await create(h, { additionalRepos: [extra] });
+  await h.store.append(job.jobId, { type: 'needs-you', reason: 'ready-to-try', detail: null });
+  return { h, extra, job: h.store.get(job.jobId), origins: [h.repo, extra] };
+}
+
+const tailTypes = (h, jobId, n) => h.events(jobId).slice(-n).map((e) => e.type);
+
+test('accept renames the branch in every repo', async () => {
+  try {
+    const { h, job, origins } = await readyTwoRepoJob();
+    const accepted = await h.sa.accept(job.jobId, { needsYouSeq: job.needsYouSeq, branch: '  bugfix/1-x ' });
+    assert.deepEqual([accepted.state, accepted.finalBranch, accepted.branch], ['done', 'bugfix/1-x', job.branch]);
+    for (const origin of origins) {
+      assert.ok(gitIn(origin, 'rev-parse', '--verify', 'refs/heads/bugfix/1-x'), origin);
+      assert.equal(branchExists(origin, job.branch), false, origin);
+    }
+    for (const repo of job.repos) assert.equal(gitIn(repo.worktree, 'symbolic-ref', '--short', 'HEAD'), 'bugfix/1-x');
+    const [renamed, done] = h.events(job.jobId).slice(-2);
+    assert.deepEqual([renamed.type, renamed.from, renamed.to, done.type], ['branch-renamed', job.branch, 'bugfix/1-x', 'job-accepted']);
+    assert.equal(h.store.get(job.jobId).finalBranch, 'bugfix/1-x');
+    assert.deepEqual(await h.sa.orphanWorktrees(), []);
+    await h.sa.stop();
+  } finally { registry._reset(); }
+});
+
+test('accept refuses before renaming when any repo has the name', async () => {
+  try {
+    const { h, extra, job, origins } = await readyTwoRepoJob();
+    gitIn(extra, 'branch', 'bugfix/1-x');
+    const lines = lineCount(h, job.jobId);
+    await assert.rejects(h.sa.accept(job.jobId, { needsYouSeq: job.needsYouSeq, branch: 'bugfix/1-x' }), { code: 'ERR_BRANCH_EXISTS' });
+    assert.equal(lineCount(h, job.jobId), lines);
+    assert.ok(branchExists(origins[0], job.branch));
+    assert.ok(branchExists(extra, job.branch));
+    assert.equal(branchExists(origins[0], 'bugfix/1-x'), false, 'the first repo is not renamed');
+    assert.equal(h.sa.getJob(job.jobId).reason, 'ready-to-try');
+    await h.sa.stop();
+  } finally { registry._reset(); }
+});
+
+test('accept rolls back when a later rename fails', async () => {
+  try {
+    let failIn = null;
+    const { h, job, origins } = await readyTwoRepoJob({ failRename: (args, cwd) => cwd === failIn });
+    failIn = path.resolve(job.repos[1].worktree);
+    const lines = lineCount(h, job.jobId);
+    await assert.rejects(h.sa.accept(job.jobId, { needsYouSeq: job.needsYouSeq, branch: 'bugfix/1-x' }), (err) => {
+      assert.equal(err.code, 'ERR_RENAME_FAILED');
+      assert.match(err.message, /fatal: injected/);
+      assert.match(err.message, /renamed back/);
+      return true;
+    });
+    assert.equal(lineCount(h, job.jobId), lines);
+    for (const origin of origins) {
+      assert.ok(branchExists(origin, job.branch), origin);
+      assert.equal(branchExists(origin, 'bugfix/1-x'), false, origin);
+    }
+    assert.equal(gitIn(job.repos[0].worktree, 'symbolic-ref', '--short', 'HEAD'), job.branch);
+    assert.equal(h.sa.getJob(job.jobId).reason, 'ready-to-try');
+    await h.sa.stop();
+  } finally { registry._reset(); }
+});
+
+test('accept names the repos left renamed when a rollback fails too', async () => {
+  try {
+    let folders = null;
+    // The first repo renames but cannot rename back; the second cannot rename.
+    const failRename = (args, cwd) => folders != null && ((cwd === folders[0] && args[2] === 'bugfix/1-x') || (cwd === folders[1] && args[3] === 'bugfix/1-x'));
+    const { h, job, origins } = await readyTwoRepoJob({ failRename });
+    folders = job.repos.map((r) => path.resolve(r.worktree));
+    const lines = lineCount(h, job.jobId);
+    await assert.rejects(h.sa.accept(job.jobId, { needsYouSeq: job.needsYouSeq, branch: 'bugfix/1-x' }), (err) => {
+      assert.equal(err.code, 'ERR_RENAME_FAILED');
+      assert.match(err.message, / in lib: fatal: injected; renaming back failed, so these repos are still renamed to bugfix\/1-x: primary$/);
+      return true;
+    });
+    assert.equal(lineCount(h, job.jobId), lines);
+    assert.ok(branchExists(origins[0], 'bugfix/1-x'));
+    assert.ok(branchExists(origins[1], job.branch));
+    await h.sa.stop();
+  } finally { registry._reset(); }
+});
+
+test('accept rejects an invalid name and changes nothing', async () => {
+  try {
+    const { h, job, origins } = await readyTwoRepoJob();
+    const lines = lineCount(h, job.jobId);
+    for (const branch of ['a..b', 'HEAD', '-x', 7]) {
+      await assert.rejects(h.sa.accept(job.jobId, { needsYouSeq: job.needsYouSeq, branch }), { code: 'ERR_INVALID_BRANCH' }, String(branch));
+    }
+    assert.equal(lineCount(h, job.jobId), lines);
+    for (const origin of origins) assert.ok(branchExists(origin, job.branch));
+    await h.sa.stop();
+  } finally { registry._reset(); }
+});
+
+
+
+
+// A commit on the job branch in every worktree, and, with `remote`, a bare
+// upstream for each origin's parent branch.
+async function withWork({ h, job, origins }, { remote = true } = {}) {
+  const parent = gitIn(origins[0], 'symbolic-ref', '--short', 'HEAD');
+  const remotes = [];
+  for (const [i, repo] of job.repos.entries()) {
+    await fs.writeFile(path.join(repo.worktree, `work-${repo.id}.txt`), 'work\n');
+    gitIn(repo.worktree, 'add', `work-${repo.id}.txt`);
+    gitIn(repo.worktree, 'commit', '-q', '-m', `work in ${repo.id}`);
+    if (!remote) continue;
+    const bare = path.join(path.dirname(origins[i]), `${path.basename(origins[i])}-remote.git`);
+    gitIn(path.dirname(origins[i]), 'init', '-q', '--bare', bare);
+    gitIn(origins[i], 'remote', 'add', 'origin', bare);
+    gitIn(origins[i], 'push', '-q', '-u', 'origin', parent);
+    remotes.push(bare);
+  }
+  return { parent, remotes };
+}
+
+
+
+
+// A conflict in lib only: its parent got its own work-lib.txt meanwhile.
+async function conflictingTwoRepoJob() {
+  const ready = await readyTwoRepoJob();
+  const { origins } = ready;
+  const { parent } = await withWork(ready, { remote: false });
+  await fs.writeFile(path.join(origins[1], 'work-lib.txt'), 'theirs\n');
+  gitIn(origins[1], 'add', 'work-lib.txt');
+  gitIn(origins[1], 'commit', '-q', '-m', 'theirs');
+  return { ...ready, parent, before: origins.map((o) => gitIn(o, 'rev-parse', `refs/heads/${parent}`)) };
+}
+
+const resolvingMerger = ({ card }) => {
+  for (const m of card.merge) {
+    for (const file of m.conflicts) writeFileSync(path.join(m.folder, file), 'both\n');
+    gitIn(m.folder, 'add', '--', ...m.conflicts);
+    gitIn(m.folder, 'commit', '-q', '--no-edit');
+  }
+  return { status: 'done', artifacts: [], summary: 'kept both sides', question: null };
+};
+
+// The push after a merge resolved in a tick runs on the job's queue after it,
+// so a wait for it polls in real time.
+async function tickUntil(h, jobId, done, { max = 10 } = {}) {
+  for (let i = 0; i < max && !done(h.store.get(jobId)); i++) {
+    await h.sa.tick();
+    await h.sa.drain();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  return h.store.get(jobId);
+}
+
+
+
+
+
+
+
+
+
+
+
+// --- Give feedback (step 6): the supervisor records, routes and appends rounds ---
+
+const sha256 = (data) => createHash('sha256').update(data).digest('hex');
+const ledgerRoot = (job) => `.superpowers/superagent/${job.jobId}/artifacts`;
+
+async function writeLedger(job, files) {
+  const wt = job.repos[0].worktree;
+  for (const [rel, text] of Object.entries(files)) {
+    const file = path.join(wt, ...`${ledgerRoot(job)}/${rel}`.split('/'));
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, text);
+  }
+}
+
+// A milestone-2 job whose T1 was implemented and reviewed, at ready-to-try.
+async function readyM2(h, over = {}) {
+  const job = await createM2(h, over);
+  await advanceTo(h, job, 'implement');
+  await h.store.append(job.jobId, ev.tasksLoaded([taskCreated('T1')]));
+  await recordAttempt(h, job, { phase: 'implement', task: 'T1', purpose: 'implement' });
+  await recordAttempt(h, job, { phase: 'implement', task: 'T1', purpose: 'task-review', round: 1, verdict: 'approve', findings: [] });
+  await h.store.append(job.jobId, ev.phaseCompleted('implement', 1));
+  await recordAttempt(h, job, { phase: 'test', purpose: 'test' });
+  await h.sa.tick();
+  const ready = h.store.get(job.jobId);
+  assert.deepEqual([ready.state, ready.reason], ['needs-you', 'ready-to-try']);
+  return ready;
+}
+
+const FIX_DECISION = { route: 'fix', summary: 'One more task.', requirementChanges: ['hello says hi'], task: { title: 'Say hi', repos: ['primary'], acceptance: 'GET /hello says hi', verify: 'npm test' } };
+const SUBPLAN_DECISION = { route: 'subplan', summary: 'A small plan.', requirementChanges: [] };
+const typed = (h, jobId, type) => h.events(jobId).filter((e) => e.type === type);
+const roundTasksFile = (job, round) => path.join(job.repos[0].worktree, ...`${ledgerRoot(job)}/feedback/round-${round}/outputs/tasks.json`.split('/'));
+
+
+
+
+
+
+
+
+// A subplan round whose planner wrote the round's files and whose plan review completed.
+async function subplanReviewed(h, tasksText) {
+  const job = await readyM2(h);
+  await h.sa.giveFeedback(job.jobId, { needsYouSeq: job.needsYouSeq, text: 'Add a goodbye.' });
+  const triage = await recordAttempt(h, job, { phase: 'accept', purpose: 'triage', feedbackRound: 1, triage: SUBPLAN_DECISION });
+  await h.store.append(job.jobId, { type: 'feedback-routed', round: 1, attemptId: triage, route: 'subplan' });
+  await recordAttempt(h, job, { phase: 'plan', purpose: 'feedback-plan', feedbackRound: 1 });
+  await h.store.append(job.jobId, ev.phaseCompleted('plan-review', 2));
+  const file = roundTasksFile(job, 1);
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.writeFile(file, tasksText);
+  assert.equal(h.store.get(job.jobId).phaseId, 'implement');
+  return job;
+}
+
+
+
+
+
+// --- user folders (settings, setUserFolders, job-created.userFolders) ---
+
+async function writeFeatureCopy(file, id) {
+  const doc = JSON.parse(await fs.readFile(path.join(workflowsDir(), 'feature.json'), 'utf8'));
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.writeFile(file, JSON.stringify({ ...doc, id, name: id }));
+}
+async function writeText(file, text) {
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.writeFile(file, text);
+}
+const rowItem = (row, key, name) => row[key].find((i) => (key === 'prompts' ? i.file : i.id ?? i.name) === name);
+
+
+
+
+
+
+
+
+
+
+
+
+
+const tplFile = (name, extra = '') => `---\nname: ${JSON.stringify(name)}\n${extra}---\nDo ${name}\n`;
+
+
+
+
+
+const tpl = (name, idea = `Do ${name}`) => ({ name, idea });
+const rejects = (p, code) => assert.rejects(p, (err) => err.code === code);
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
