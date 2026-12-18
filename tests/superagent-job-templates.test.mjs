@@ -227,5 +227,13 @@ test('templateFiles, findTemplateFile, refuseLinks', async () => {
   } catch {
     linked = false;
   }
-  if (linked) await assert.rejects(refuseLinks(d, 'l.md'), (e) => e.code === 'ERR_INVALID_REQUEST' && /is a link/.test(e.message));
+  if (linked) {
+    await assert.rejects(refuseLinks(d, 'l.md'), (e) => e.code === 'ERR_INVALID_REQUEST' && /is a link/.test(e.message));
+    assert.deepEqual(await templateFiles(d), ['Bug.md', 'a.md'], 'links are not listed or loaded');
+    assert.equal(await findTemplateFile(d, 'L'), 'l.md', 'but a write still finds the name taken');
+    await fsp.symlink(path.join(root, 'nowhere.md'), path.join(d, 'dangling.md'));
+    assert.equal(await findTemplateFile(d, 'dangling'), 'dangling.md', 'a dangling link counts too');
+  }
+  await fsp.mkdir(path.join(d, 'dir.md'));
+  assert.equal(await findTemplateFile(d, 'dir'), null, 'a directory is not a template name');
 });
