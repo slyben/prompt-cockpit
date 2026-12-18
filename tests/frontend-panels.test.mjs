@@ -1656,6 +1656,34 @@ test('drop-target preserves caret after upload completion and does not mix old s
   assert.equal(textarea.value, 'new session draft');
 });
 
+test('drop-target removes its stale filename after a session switch, but never a swapped-in draft', async (t) => {
+  const prevFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = prevFetch; });
+  const { initDropTarget } = await import('../public/drop-target.js');
+
+  async function dropThenSwitch(swappedDraft) {
+    const upload = createDeferred();
+    globalThis.fetch = () => upload.promise;
+    let activeId = 'sess-1';
+    const textarea = makeTextarea('');
+    initDropTarget({ textarea, getSessionId: () => activeId, getSessionToken: () => 'tok' });
+    await textarea.dispatch('paste', {
+      clipboardData: { files: [{ name: 'a.png', size: 12 }], getData: () => '' },
+    });
+    assert.equal(textarea.value, 'a.png ');
+    activeId = 'sess-2';
+    if (swappedDraft !== null) textarea.value = swappedDraft;
+    upload.resolve({ ok: true, json: async () => ({ path: '.claude/cockpit-uploads/a.png' }) });
+    await flushMicrotasks();
+    return textarea;
+  }
+
+  // Compose box untouched since the drop: the dangling bare name is removed.
+  assert.equal((await dropThenSwitch(null)).value, '');
+  // A different session's draft that happens to start with the same text is left alone.
+  assert.equal((await dropThenSwitch('a.png is my own text')).value, 'a.png is my own text');
+});
+
 test('session-list-pane checks res.ok on handshake, prevents count races, and skips polling when document.hidden', async (t) => {
   const prevFetch = globalThis.fetch;
   const prevWindow = globalThis.window;

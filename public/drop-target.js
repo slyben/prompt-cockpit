@@ -56,15 +56,13 @@ export function initDropTarget({ textarea, getSessionId, getSessionToken }) {
     const resolved = (tryResolve && (await resolve(sessionId, sessionToken, file, name)))
       || (getSessionId() === sessionId && (await upload(sessionId, sessionToken, file, name)));
     if (getSessionId() !== sessionId) {
-      // Session switched mid-flight: the bare name resolves to nothing here,
-      // so drop it if it is still exactly where this drop put it.
-      if (textarea.value.slice(pos, pos + name.length + 1) === `${name} `) {
-        const caret = textarea.selectionStart;
-        const caretEnd = textarea.selectionEnd ?? caret;
-        const removed = name.length + 1;
-        textarea.value = textarea.value.slice(0, pos) + textarea.value.slice(pos + removed);
-        const adjust = (p) => (p <= pos ? p : Math.max(pos, p - removed));
-        textarea.setSelectionRange(adjust(caret), adjust(caretEnd));
+      // Session switched mid-flight: the bare name resolves to nothing here.
+      // Remove it only if the compose box is still exactly what this drop
+      // left behind. A swapped-in draft that merely has the same text at the
+      // same offset is someone else's text and must not be touched.
+      if (textarea.value === `${before}${name} ${after}`) {
+        textarea.value = `${before}${after}`;
+        textarea.setSelectionRange(pos, pos);
       }
       return;
     }
