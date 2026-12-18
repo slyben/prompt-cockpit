@@ -399,6 +399,7 @@ test('a rejected permission mode aborts the chain before the summary is sent', a
     fetchHistory: async () => [],
     createSession: (opts) => { created = registry.createSession({ ...opts, startSessionImpl: fakeStartSession() }); return created; },
     seedSessionDefaults: async () => {},
+    awaitInit: async () => {},
     setPermissionMode: async () => { throw new Error('mode rejected'); },
     sendInput: async () => { assert.fail('must not send before the mode is accepted'); },
   }), /mode rejected/);
@@ -419,6 +420,7 @@ test('chaining applies auto to the live handle even when startup chose default',
         return created;
       },
       seedSessionDefaults: async () => {},
+      awaitInit: async () => {},
       sendInput: async () => {
         assert.equal(created.mode, 'auto');
         assert.equal(created.handle.getMode(), 'auto');
