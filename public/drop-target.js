@@ -55,7 +55,18 @@ export function initDropTarget({ textarea, getSessionId, getSessionToken }) {
 
     const resolved = (tryResolve && (await resolve(sessionId, sessionToken, file, name)))
       || (getSessionId() === sessionId && (await upload(sessionId, sessionToken, file, name)));
-    if (!resolved || getSessionId() !== sessionId) return; // neither resolved nor uploaded, or session switched
+    if (getSessionId() !== sessionId) {
+      // Session switched mid-flight: the bare name resolves to nothing here.
+      // Remove it only if the compose box is still exactly what this drop
+      // left behind. A swapped-in draft that merely has the same text at the
+      // same offset is someone else's text and must not be touched.
+      if (textarea.value === `${before}${name} ${after}`) {
+        textarea.value = `${before}${after}`;
+        textarea.setSelectionRange(pos, pos);
+      }
+      return;
+    }
+    if (!resolved) return; // neither resolved nor uploaded
 
     // Replace exactly the span this drop inserted (`name` plus its
     // trailing space), not a blind string search - the textarea may have

@@ -130,6 +130,39 @@ test('dying live-session reader failure falls back to caller read, caches result
   assert.equal(second.rateLimits.five_hour.utilization, 29);
 });
 
+test('a null fallback after a live reader failure keeps the last good snapshot and backs off', async () => {
+  let time = 100_000;
+  const cache = createAccountUsageCache({ now: () => time });
+  let liveFails = false;
+  let fallbackCalls = 0;
+  cache.subscribe('account', () => {}, async () => {
+    if (liveFails) throw new Error('session closing');
+    return { five_hour: { utilization: 42 } };
+  });
+  const nullFallback = async () => { fallbackCalls++; return null; };
+
+  const good = await cache.fetch('account', nullFallback);
+  assert.equal(good.rateLimits.five_hour.utilization, 42);
+  assert.equal(fallbackCalls, 0);
+
+  time += ACCOUNT_USAGE_REFRESH_MS;
+  liveFails = true;
+  const kept = await cache.fetch('account', nullFallback);
+  assert.equal(kept, good, 'a null fallback must not blank the last good snapshot');
+  assert.equal(fallbackCalls, 1);
+
+  // The failure backs off for 60s instead of re-reading on every call.
+  assert.equal(await cache.fetch('account', nullFallback), good);
+  assert.equal(fallbackCalls, 1);
+});
+
+test('a null fallback with no prior snapshot is still a legitimate "no quota" result', async () => {
+  const cache = createAccountUsageCache({ now: () => 100_000 });
+  cache.subscribe('account', () => {}, async () => { throw new Error('session closing'); });
+  const result = await cache.fetch('account', async () => null);
+  assert.equal(result.rateLimits, null);
+});
+
 test('both live-session reader and caller read failing caches the error for 60s', async () => {
   let time = 100_000;
   const cache = createAccountUsageCache({ now: () => time });
