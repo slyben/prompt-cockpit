@@ -39,23 +39,7 @@
     animation: cwd-missing-blink 280ms ease-in-out 2;
   }
   #browseBtn { padding: 7px 12px; font-size: 13px; white-space: nowrap; }
-  #recentFoldersSelect {
-    flex: none;
-    width: 36px;
-    height: 34px;
-    padding: 0;
-    background: var(--bg);
-    border: 1px solid var(--border);
-    color: var(--text);
-    border-radius: 6px;
-    font-size: 14px;
-    text-align: center;
-    text-align-last: center;
-    appearance: none;
-    cursor: pointer;
-  }
-  #recentFoldersSelect option { text-align: left; background: var(--panel); }
-  #recentFoldersSelect:not([data-has-options]) { display: none; }
+  #launcher .cwd-row .sa-recent-list { top: calc(100% + 2px); }
 
   #launcher .start-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; margin-top: 10px; }
   #launcher .start-setting { display: grid; gap: 3px; color: var(--muted); font-size: 12px; }

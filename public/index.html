@@ -66,12 +66,8 @@
     <form id="launcherForm" class="start-panel">
       <span id="startSubscriptionError" class="subscription-error" role="alert" hidden></span>
       <label class="start-label" for="cwdInput">Project folder</label>
-      <div class="cwd-row">
+      <div class="cwd-row sa-recent-anchor" id="cwdAnchor">
         <input id="cwdInput" type="text" placeholder="/path/to/project" />
-        <label class="visually-hidden" for="recentFoldersSelect">Recent folders</label>
-        <select id="recentFoldersSelect" title="Pre-fill from a recently used folder">
-          <option value="">🕘</option>
-        </select>
         <button type="button" id="browseBtn" class="btn" title="Browse for a project folder">Browse</button>
         <button type="submit" id="startBtn" class="btn btn-primary" title="Start a new session">Start →</button>
       </div>

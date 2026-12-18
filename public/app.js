@@ -4,6 +4,7 @@
 import { getOperatorToken, initOperatorGate } from '/operator-auth.js';
 import { renderMessage, resetStreamView, prependHistory, isScrolledToBottom, setAutoCollapsePreviousGroup, setCommandSource } from '/stream-view.js';
 import { initCompose } from '/compose.js';
+import { attachRecentFolders } from '/recent-folder-field.js';
 import { initComposePill } from '/command-pill.js';
 import { initFilePicker } from '/file-picker.js';
 import { initDropTarget } from '/drop-target.js';
@@ -67,7 +68,6 @@ const startModelSelect = document.getElementById('startModelSelect');
 const startEffortSelect = document.getElementById('startEffortSelect');
 const startClaudeEffortSelect = document.getElementById('startClaudeEffortSelect');
 const browseBtn = document.getElementById('browseBtn');
-const recentFoldersSelect = document.getElementById('recentFoldersSelect');
 const resumeListEl = document.getElementById('resumeList');
 const homeSearch = document.getElementById('homeHistorySearch');
 const homeSearchStatus = document.getElementById('homeSearchStatus');
@@ -668,23 +668,18 @@ function rememberRecentFolder(cwd) {
   renderRecentFolders();
 }
 
-function renderRecentFolders() {
-  const list = loadRecentFolders();
-  recentFoldersSelect.innerHTML = '<option value="">🕘</option>';
-  for (const cwd of list) {
-    const opt = document.createElement('option');
-    opt.value = cwd;
-    opt.textContent = cwd;
-    recentFoldersSelect.append(opt);
-  }
-  if (list.length) recentFoldersSelect.setAttribute('data-has-options', '');
-  else recentFoldersSelect.removeAttribute('data-has-options');
-}
-
-recentFoldersSelect.addEventListener('change', () => {
-  if (recentFoldersSelect.value) cwdInput.value = recentFoldersSelect.value;
-  recentFoldersSelect.value = '';
+// A native <select> popup got truncated to a narrow width on macOS, so the
+// launcher uses the same full-width combobox list as the Pilots form. The
+// list is local-only, so every entry counts as existing.
+const recentFoldersField = attachRecentFolders({
+  input: cwdInput,
+  anchor: document.getElementById('cwdAnchor'),
+  fetchFolders: async () => loadRecentFolders().map((path) => ({ path, exists: true })),
 });
+
+function renderRecentFolders() {
+  recentFoldersField.load();
+}
 
 renderRecentFolders();
 
