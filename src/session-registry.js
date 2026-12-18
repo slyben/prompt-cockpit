@@ -253,6 +253,9 @@ export function createSession({ cwd, resume, name, model, permissionMode, histor
     // proactive 5h/7d utilization display above) and cleared once the limit
     // allows again or auto-continue actually fires.
     autoContinue: Boolean(autoContinue),
+    // Folders added mid-session (addDirectory below). Session-only: not
+    // persisted, not inherited by a fork. Launch-time dirs are not listed.
+    addedDirectories: [],
     rateLimitHit: null, // { resetsAt, rateLimitType } | null
     autoContinueTimer: null,
     // Chain-on-rate-limit (chain.js): what to do when the limit hits -
@@ -625,6 +628,7 @@ export function toSummary(row) {
     maxThinkingTokens: row.maxThinkingTokens,
     thinkingDisplay: row.thinkingDisplay,
     effort: row.effort || null,
+    addedDirectories: row.addedDirectories,
     autoContinue: row.autoContinue,
     rateLimitHit: row.rateLimitHit,
     rateLimitAction: row.rateLimitAction,
@@ -826,6 +830,22 @@ export async function setMaxThinkingTokens(id, maxThinkingTokens, thinkingDispla
     (row) => row.handle.query.setMaxThinkingTokens(maxThinkingTokens ?? null, thinkingDisplay ?? null),
     { maxThinkingTokens: maxThinkingTokens ?? null, thinkingDisplay: thinkingDisplay ?? null },
   );
+}
+
+// The SDK has no add-directory call, and the CLI's /add-dir is unavailable in
+// streaming mode, so this rides the flag-settings layer like setEffort.
+// permissions is replaced wholesale by applyFlagSettings, hence the full list.
+export async function addDirectory(id, directory) {
+  const row = sessions.get(id);
+  if (!row) throw new Error(`unknown session: ${id}`);
+  if (row.addedDirectories.includes(directory)) return row.addedDirectories;
+  const next = [...row.addedDirectories, directory];
+  await queryPassthrough(
+    id,
+    (r) => r.handle.query.applyFlagSettings({ permissions: { additionalDirectories: next } }),
+    { addedDirectories: next },
+  );
+  return next;
 }
 
 export async function setEffort(id, effort) {

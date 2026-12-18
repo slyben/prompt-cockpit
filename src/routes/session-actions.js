@@ -365,6 +365,29 @@ const ACTIONS = {
     return { maxThinkingTokens, thinkingDisplay };
   },
 
+  // The CLI's /add-dir, for the running session only (not persisted, so it
+  // widens nothing for the next session in this project). The browse
+  // dialog's path is checked here since the SDK silently skips bad entries.
+  'POST add-dir': async ({ id, row, req }) => {
+    if (getProvider(row.provider).capabilities.addDirectories !== true) {
+      throw new RouteError(400, { error: `${row.provider} sessions cannot add folders` });
+    }
+    const body = await readJsonBody(req);
+    if (typeof body.directory !== 'string' || !body.directory.trim()) {
+      throw new RouteError(400, { error: 'directory must be a non-empty string' });
+    }
+    const directory = path.resolve(body.directory.trim());
+    let stat;
+    try {
+      stat = await fs.stat(directory);
+    } catch {
+      throw new RouteError(400, { error: `folder not found: ${directory}` });
+    }
+    if (!stat.isDirectory()) throw new RouteError(400, { error: `not a folder: ${directory}` });
+    const addedDirectories = await registry.addDirectory(id, directory);
+    return { addedDirectories };
+  },
+
   'POST auto-continue': async ({ id, row, req }) => {
     const body = await readJsonBody(req);
     await registry.setAutoContinue(id, Boolean(body.enabled));

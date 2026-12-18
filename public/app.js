@@ -990,6 +990,31 @@ const dirBrowser = initDirBrowser({
 });
 browseBtn.addEventListener('click', () => dirBrowser.open(cwdInput.value));
 
+// "+ Folder": the CLI's /add-dir for the live session, reusing the launcher's
+// browse dialog with a one-off callback.
+const addDirBtn = document.getElementById('addDirBtn');
+let addedDirectories = [];
+addDirBtn.addEventListener('click', () => {
+  if (!sessionId) return;
+  dirBrowser.open(addedDirectories.at(-1) || '', async (directory) => {
+    try {
+      const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/add-dir`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ directory }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        showNotice(`Could not add folder: ${err.error || res.statusText}`);
+        return;
+      }
+      showNotice(`Added ${directory} for this session.`);
+    } catch (err) {
+      showNotice(`Could not add folder: ${err.message || err}`);
+    }
+  });
+});
+
 diffBtn.addEventListener('click', () => {
   if (!sessionId) return;
   terminalPanel.showDetails();
@@ -1475,6 +1500,7 @@ function returnToLauncher() {
   setLiveWorker(false);
   document.body.dataset.screen = 'launcher';
   autoContinueLabel.hidden = true;
+  addDirBtn.hidden = true;
   rateLimitBanner.hidden = true;
   loadHistoryBar.hidden = true;
   loadHistoryBtn.disabled = false;
@@ -3347,6 +3373,11 @@ function applySession(session) {
     if (projectApprovalOption.hidden && alwaysAllowScope.value === 'project') alwaysAllowScope.value = '';
   }
   autoContinueLabel.hidden = caps.autoContinue !== true;
+  addDirBtn.hidden = caps.addDirectories !== true;
+  addedDirectories = Array.isArray(session.addedDirectories) ? session.addedDirectories : [];
+  addDirBtn.title = addedDirectories.length
+    ? `Added this session:\n${addedDirectories.join('\n')}`
+    : 'Let this session read and edit another folder (this session only)';
   const thinkingGroup = document.getElementById('thinkingControlsGroup');
   if (thinkingGroup) thinkingGroup.hidden = caps.thinkingBudget !== true;
   const effortGroup = document.getElementById('effortControlsGroup');

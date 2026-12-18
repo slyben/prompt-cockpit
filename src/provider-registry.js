@@ -110,6 +110,7 @@ const PROVIDERS = Object.freeze({
       rewindIncludesSelectedTurn: false,
       projectPersistentApprovals: true,
       rateLimitEvents: true,
+      addDirectories: true,
     }),
   }),
   grok: Object.freeze({

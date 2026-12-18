@@ -173,6 +173,7 @@ export function fakeStartSession({ rejectModes = new Set(), usageExperimental, c
         setEffort: async (effort) => { impl.lastSetEffort = effort; },
         supportedModels: async () => [],
         setMaxThinkingTokens: async (maxThinkingTokens, thinkingDisplay) => { impl.lastSetMaxThinkingTokens = { maxThinkingTokens, thinkingDisplay }; },
+        applyFlagSettings: async (settings) => { impl.lastFlagSettings = settings; },
         supportedCommands: async () => [],
         supportedAgents: async () => [],
         mcpServerStatus: async () => mcpStatus || [],
