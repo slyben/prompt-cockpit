@@ -34,7 +34,12 @@ credentials and CLI cleanup. Registry tests verify quota broadcasts across
 sessions, cached snapshots for newly joined sessions, and account isolation.
 Server route tests verify that the launcher fetches quota once when the
 snapshot is missing or older than 60 seconds, serves a fresh snapshot without
-a lookup, and keeps the last good value when a refresh fails.
+a lookup, and replaces an expired one with a fresh lookup. Keeping the last
+good value when a refresh fails (including a live reader that throws and a
+fallback that returns null) is covered only at the cache level in
+`account-usage-cache.test.mjs`: the provider descriptors are frozen and the
+route's fallback read spawns the real CLI, so an endpoint-level failure test
+would depend on the machine's login.
 `subscription-limits.test.mjs` covers the compact dropdown labels, local
 reset formatting, minute polling, hidden-screen suppression, partial failures,
 selection preservation and stale responses. Grok's weekly pool comes
