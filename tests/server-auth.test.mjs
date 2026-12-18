@@ -147,13 +147,15 @@ test('launcher quota endpoints require the operator token and fetch missing or e
       const denied = await fetch(endpoint, { headers: { 'x-cockpit-operator': '' } });
       assert.equal(denied.status, 401);
       let reads = 0;
-      let fail = false;
       const rateLimits = { five_hour: { utilization: 42 } };
-      // A live session's reader stands in for the provider CLI.
+      const refreshed = { five_hour: { utilization: 43 } };
+      // A live session's reader stands in for the provider CLI. It never
+      // throws here: a failing live reader falls back to the real provider
+      // CLI read, which would make this test depend on the machine's login.
+      // Failure/fallback behavior is covered in account-usage-cache.test.mjs.
       accountUsageCache.subscribe(getProvider(provider).accountLimitsKey(), () => {}, async () => {
         reads++;
-        if (fail) throw new Error('quota lookup failed');
-        return rateLimits;
+        return reads === 1 ? rateLimits : refreshed;
       });
       const first = await fetch(endpoint);
       assert.equal(first.status, 200);
@@ -164,10 +166,11 @@ test('launcher quota endpoints require the operator token and fetch missing or e
       assert.deepEqual(await cached.json(), snapshot);
       assert.equal(reads, 1, 'a fresh snapshot is served without a lookup');
       time += 120_000;
-      fail = true;
-      const failed = await fetch(endpoint);
-      assert.equal(failed.status, 200);
-      assert.deepEqual(await failed.json(), snapshot, 'a failed refresh keeps the last good snapshot');
+      const expired = await fetch(endpoint);
+      assert.equal(expired.status, 200);
+      const renewed = await expired.json();
+      assert.deepEqual(renewed.rateLimits, refreshed, 'an expired snapshot is replaced by a fresh lookup');
+      assert.ok(renewed.fetchedAtMs > snapshot.fetchedAtMs);
       assert.equal(reads, 2, 'an expired snapshot triggers one lookup');
     }
   } finally { registry._reset(); }
