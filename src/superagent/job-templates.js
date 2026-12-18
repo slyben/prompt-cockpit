@@ -176,7 +176,7 @@ export function serializeTemplate(template) {
 
 const missingDir = (err) => err.code === 'ENOENT' || err.code === 'ENOTDIR';
 
-export async function templateFiles(dir, fsImpl = fs) {
+async function mdEntries(dir, fsImpl) {
   let dirents;
   try {
     dirents = await fsImpl.readdir(dir, { withFileTypes: true });
@@ -184,12 +184,21 @@ export async function templateFiles(dir, fsImpl = fs) {
     if (missingDir(err)) return [];
     throw err;
   }
-  return dirents.filter((d) => d.isFile() && d.name.endsWith('.md')).map((d) => d.name).sort();
+  return dirents.filter((d) => d.name.endsWith('.md'));
 }
 
+// The templates that get read and listed: regular files only, never links.
+export async function templateFiles(dir, fsImpl = fs) {
+  return (await mdEntries(dir, fsImpl)).filter((d) => d.isFile()).map((d) => d.name).sort();
+}
+
+// The name a write targets. Unlike templateFiles this also sees links (a
+// readdir entry for a link is not isFile(), even to a regular file), so a
+// write finds the name is taken and refuseLinks can reject it, instead of
+// reporting "no such template" or, for create, replacing the link.
 export async function findTemplateFile(dir, id, fsImpl = fs) {
   const wanted = `${id}.md`.toLowerCase();
-  const names = await templateFiles(dir, fsImpl);
+  const names = (await mdEntries(dir, fsImpl)).filter((d) => !d.isDirectory()).map((d) => d.name).sort();
   return names.find((n) => n.toLowerCase() === wanted) ?? null;
 }
 
