@@ -22,7 +22,7 @@ function formatRelativeTime(ms) {
   return new Date(ms).toLocaleDateString();
 }
 
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const plural = (n, word) => `${n} ${word}${n > 1 ? 's' : ''}`;
 
 function badge(kind, text) {
   return el('span', `home-badge ${kind}`, text);
