@@ -41,7 +41,12 @@ export function createAccountUsageCache({ now = () => Date.now(), timeoutMs = 20
         // hitting a dying session, then fall back to the caller's read.
         entry.readers.delete(activeRead);
         if (typeof read !== 'function') throw error;
-        return runWithTimeout(read);
+        const fallback = await runWithTimeout(read);
+        // A null from the fallback after the live reader failed is "no data",
+        // not "no quota": keep the last good snapshot (the catch below backs
+        // off and retains it) instead of blanking it.
+        if (fallback == null && entry.result) throw error;
+        return fallback;
       }
     }).then((rateLimits) => {
       entry.result = { rateLimits, fetchedAtMs: now() };
