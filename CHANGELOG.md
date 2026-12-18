@@ -2,13 +2,31 @@
 
 All notable changes to this project are documented here.
 
-## [Unreleased]
+## [0.5.0]
 - Auto-pilot: scheduled unattended sessions, with a Pilots and Logs pane, a daily spend cap and failure back-off
 - Superagent: a tab that runs a job (brainstorm, spec, plan, implement, test) through a workflow in git worktrees, with Automatic, Semi-Automatic and Guided modes, templates, attachments and merge on accept
 - Home page: sessions grouped by day and folder, job cards with stage bars, Running now, and command pills
 - Superagent: accept never pushes a parent branch that already had unpushed commits; a merge agent's resolution comes back to Ready to try for review before it is merged and pushed
 - Superagent: the first job asks for a one-time opt-in to unattended workers; an optional per-job spend cap (`budget.perJobUsd`) stops a job, and a hidden Claude default account blocks launches
 - Auto-pilot: new pilots start switched off, a new or changed run gate must be confirmed, an optional per-run spend cap, the daily cap counts runs in flight, and pilots on a hidden account are skipped
+- Security: hardened the server, routes, uploads and shell guards; the root-folder
+  guard handles PowerShell variants and quoted operators; history and markdown
+  endpoints require a cwd; extra folders and rewind session ids are validated;
+  settings temp files are written with restricted permissions; plugin keys are
+  guarded; a front-end XSS is fixed
+- Uploads: oversized and timed-out request bodies are drained instead of left open
+- Reliability: fixes for deadlocks, leaks, races and persistence in the session
+  registry, chain, settings, Claude, Codex, Grok, Antigravity and ACP handling;
+  active sessions and managers close on graceful shutdown
+- Rate limits: checks are gated on provider capabilities, and the plan-usage
+  cache keeps the last good snapshot when a refresh fails or falls back
+- Settings: persisted effort defaults are scoped per provider, and git-guard
+  updates merge atomically
+- Front end: fixes for pickers, panels, polling, the Changes tab state, drop
+  target filenames, markdown recursion and WAI-ARIA labelling
+- Launcher: the server's exit code is passed through and cleanup is narrowed to
+  this repo's own server
+- Dependencies: Claude Agent SDK 0.3.352
 
 ## [0.4.1]
 - Antigravity: auto-continue after a rate limit is now available, including
