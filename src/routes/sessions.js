@@ -31,6 +31,10 @@ export async function seedSessionDefaults(row, defaults) {
   }
 }
 
+// The 403 body for any change to a superagent worker's session; shared with
+// session-actions.js's gate.
+export const WATCH_ONLY_REFUSAL = Object.freeze({ error: 'superagent worker sessions are watch only', code: 'ERR_WATCH_ONLY' });
+
 function parseTerminalCursor(raw) {
   if (raw === null) return undefined;
   if (!/^\d+$/.test(raw)) return Number.NaN;
@@ -38,7 +42,17 @@ function parseTerminalCursor(raw) {
   return Number.isSafeInteger(value) ? value : Number.NaN;
 }
 
-export function registerSessionRoutes(router, { createSession = registry.createSession } = {}) {
+// `sessionPolicy(sessionId) => 'live' | 'watch-only' | 'normal'` (a superagent
+// worker is one of the first two) is supplied by server.js. Optional so the
+// route module stays importable (and testable) without a supervisor; absent,
+// every session is normal. `isSupervisorOwned` is accepted but no longer used
+// by attach-token.
+export function registerSessionRoutes(router, { isSupervisorOwned, sessionPolicy = () => 'normal', createSession = registry.createSession } = {}) {
+  const capabilities = (id) => {
+    const policy = sessionPolicy(id);
+    return { watchOnly: policy === 'watch-only', live: policy === 'live' };
+  };
+
   router.get('/api/resumable', async (req, res, url) => {
     let provider;
     let account;
@@ -171,7 +185,7 @@ export function registerSessionRoutes(router, { createSession = registry.createS
     if (!registry.checkToken(id, extractToken(req, url))) {
       return respondJson(res, 401, { error: 'invalid or missing session token' });
     }
-    return respondJson(res, 200, registry.toSummary(row));
+    return respondJson(res, 200, { ...registry.toSummary(row), ...capabilities(id) });
   });
 
   router.get('/api/sessions/:id/terminal', async (req, res, url, { id }) => {
@@ -198,11 +212,43 @@ export function registerSessionRoutes(router, { createSession = registry.createS
     if (!registry.checkToken(id, extractToken(req, url))) {
       return respondJson(res, 401, { error: 'invalid or missing session token' });
     }
+    if (sessionPolicy(id) !== 'normal') return respondJson(res, 403, WATCH_ONLY_REFUSAL);
     // Wired to the header's "Close session" button (app.js's closeSessionBtn)
     // - without this, every session's live query() process runs for the
     // cockpit process's whole lifetime, start or rewind, with no way to end
     // one early.
     registry.closeSession(id);
     return respondJson(res, 200, { closed: true });
+  });
+
+  // A supervisor's session is by definition one this tab is not attached to,
+  // so the notification bell needs a way to hand a NEW tab that session's
+  // bearer token. `window.open('/?session=<id>&token=<t>')` would put a
+  // credential in a URL - the leak backlog.md:53 already flags for /ws - so
+  // the bell opens `/?attach=<sessionId>` and the new tab fetches the token
+  // from here.
+  //
+  // REGISTRATION-ORDER DEPENDENT. This only ever matches because
+  // registerSessionRoutes runs before registerSessionActionRoutes's
+  // `any('/api/sessions/:id/:action')` catch-all (src/server.js:32-35) and the
+  // router's first match wins (src/router.js:45-47). Moving either
+  // registration silently routes this into session-actions.js instead, which
+  // has no 'attach-token' branch and would 404.
+  //
+  // Open to every live session, not only supervisor-owned ones: the home
+  // page's "Running now" list opens `/?attach=<id>` for hand-driven sessions
+  // too. Being straight about why this is safe: it is not a real trust
+  // boundary, since anyone holding the operator token can already create
+  // sessions and read everything - per-session tokens are defense-in-depth
+  // against a leaked session *id*, and the Origin/Host checks still apply.
+  router.get('/api/sessions/:id/attach-token', async (req, res, url, { id }) => {
+    const row = registry.get(id);
+    // The `(attach-token)` tag is load-bearing for the regression test above:
+    // session-actions.js's catch-all answers an unknown session with the
+    // byte-identical `unknown session: <id>`, so without a distinguishing
+    // marker there is no way to tell from a response whether this handler ran
+    // at all or the catch-all shadowed it.
+    if (!row) return respondJson(res, 404, { error: `unknown session: ${id} (attach-token)` });
+    return respondJson(res, 200, { id: row.id, token: row.token, ...capabilities(id) });
   });
 }

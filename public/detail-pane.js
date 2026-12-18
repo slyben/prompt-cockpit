@@ -7,6 +7,7 @@ import { renderBody, formatUsageInline, renderMessage, resetStreamView, summariz
 import { langForToolResult } from '/lang-from.js';
 import { getToolCallRecord, getMostRecentToolCallRecord, getToolCallRecords } from '/tool-call-store.js';
 import { initResizablePanel } from '/resizable-panel.js';
+import { buildCompanionBlock } from '/superagent-live-turn.js';
 import { foldFileEdits, segmentsToLines, countLines, parseUnifiedDiff, formatDiffSelection } from '/changes-model.js';
 
 // No Schema tab: there's no client-side tool schema registry to source
@@ -46,7 +47,7 @@ export function initDetailPane({ panel, headerLabel, followLiveBtn, tabButtons, 
   let currentContainer = null;
   let pinnedId = null; // set by an explicit row click; cleared by followLive() or reset()
   let currentRecord = null;
-  let activeTab = 'summary'; // 'summary' | 'payload' | 'result' | 'timing' | 'changes' | 'tasks' | 'agent'
+  let activeTab = 'summary'; // 'summary' | 'payload' | 'result' | 'timing' | 'changes' | 'tasks' | 'agent' | 'companion'
   let tasks = [];
   // Changes tab: 'session' folds this session's own tool calls; the rest read
   // `git diff` (unstaged / staged / against HEAD) through loadDiff(mode).
@@ -58,7 +59,17 @@ export function initDetailPane({ panel, headerLabel, followLiveBtn, tabButtons, 
   const tasksTabButton = tabButtons.find((b) => b.dataset.tab === 'tasks') || null;
   const changesTabButton = tabButtons.find((b) => b.dataset.tab === 'changes') || null;
   const agentTabButton = tabButtons.find((b) => b.dataset.tab === 'agent') || null;
-  const isToolTab = (tab) => tab !== 'changes' && tab !== 'tasks' && tab !== 'agent';
+  const companionTabButton = tabButtons.find((b) => b.dataset.tab === 'companion') || null;
+
+  // The Companion tab's iframe lives in its own host beside the body, not in
+  // it: render() clears the body on every pass, and re-inserting an iframe
+  // would reload it. It is rebuilt only when the state or the proxy port changes.
+  let companion = null; // { state, proxyPort, key, url } | null
+  const companionHost = document.createElement('div');
+  companionHost.className = 'detail-pane-companion';
+  companionHost.hidden = true;
+  body.after(companionHost);
+  const isToolTab = (tab) => tab !== 'changes' && tab !== 'tasks' && tab !== 'agent' && tab !== 'companion';
 
   // Agent tab state - set by showAgent(), polled independently of the
   // tool-call live-follow machinery above (a subagent's transcript is a
@@ -289,6 +300,10 @@ export function initDetailPane({ panel, headerLabel, followLiveBtn, tabButtons, 
 
   function render() {
     if (!enabled) return;
+    const showCompanion = activeTab === 'companion' && !textView;
+    companionHost.hidden = !showCompanion;
+    body.hidden = showCompanion;
+    if (showCompanion) { headerLabel.textContent = 'Visual companion'; return; }
     // No tabs make sense for a plain-text view - CSS keys off this class to
     // hide the tab row entirely while textView is showing.
     panel.classList.toggle('text-mode', Boolean(textView));
@@ -809,6 +824,30 @@ export function initDetailPane({ panel, headerLabel, followLiveBtn, tabButtons, 
     setActiveTab('tasks');
   }
 
+  // Called by app.js with the polled GET /api/sessions/:id/companion result.
+  // The first companion found reveals the tab and switches to it once; after
+  // that the pane is only touched when the state or proxy port changes.
+  function setCompanion(next) {
+    const had = companion;
+    if (!next) {
+      if (!had) return;
+      companion = null;
+      companionHost.textContent = '';
+      return;
+    }
+    const changed = !had || had.state !== next.state || had.proxyPort !== next.proxyPort;
+    companion = next;
+    if (changed) {
+      companionHost.textContent = '';
+      const block = buildCompanionBlock(next);
+      if (block) companionHost.append(block);
+    }
+    if (!had && companionTabButton) {
+      companionTabButton.hidden = false;
+      setActiveTab('companion');
+    }
+  }
+
   // --- Agent tab: polls the subagent's own transcript file (GET
   // /api/history/:id/agent/:toolUseId) since it's written by a completely
   // separate SDK-managed process/session this pane has no live connection
@@ -987,6 +1026,9 @@ export function initDetailPane({ panel, headerLabel, followLiveBtn, tabButtons, 
     gitDiffGen += 1;
     stopAgentPoll();
     agent = null;
+    companion = null;
+    companionHost.textContent = '';
+    if (companionTabButton) companionTabButton.hidden = true;
     if (tasksTabButton) tasksTabButton.hidden = true;
     if (changesTabButton) changesTabButton.hidden = true;
     if (tasksToggleBtn) tasksToggleBtn.hidden = true;
@@ -1034,6 +1076,7 @@ export function initDetailPane({ panel, headerLabel, followLiveBtn, tabButtons, 
       setActiveTab('changes');
     },
     showAgent,
+    setCompanion,
     destroy,
     isEnabled: () => enabled,
     // Exposed for app.js: setEnabled()'s own syncOffset() fires before

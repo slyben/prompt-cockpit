@@ -1,8 +1,25 @@
-// Cockpit-id-keyed session table (Claude's own session id is a mutable
-// attribute refreshed as messages arrive). A row is the live, in-memory
-// mirror of one session's SDK-reported state - purely ephemeral, gone the
-// moment the session closes, unlike localStorage or the per-project
-// settings.local.json stores server.js bridges it to. Stays filesystem-free.
+// Cockpit-id-keyed session table. Cockpit id is the primary key everywhere
+// (registry row, ws route, token); Claude's own session id is a mutable
+// attribute refreshed as messages arrive (see plan Decisions).
+//
+// State-store boundary (four stores exist; this is one of them): a registry row is
+// the live, in-memory mirror of one running session's SDK-reported state
+// (model, mode, thinking budget, auto-continue, usage, etc). Purely
+// ephemeral - nothing here ever touches disk, and the whole row is gone the
+// moment the session closes or the process restarts. That's deliberate: a
+// row's job is to reflect what the SDK connection is doing *right now*, not
+// to remember anything. The other three stores: public/settings.js
+// (localStorage) holds per-browser UI preferences that never leave the
+// client; session-defaults.js + plugin-settings.js (both under one cwd's
+// `.claude/settings.local.json`) hold per-project preferences that survive
+// a restart and are shared across every tab/browser pointed at that cwd;
+// and ~/.prompt-cockpit/ holds cockpit's own per-USER durable files -
+// operator-auth.js's `operator-token` and child-tracker.js's
+// `runtime.json`, the PID record that lets shutdown.js (and the next
+// start's orphan reaper) kill the CLIs a row like this one spawned.
+// server.js is what bridges this row to the persisted project store (see
+// seedSessionDefaults() and the 'thinking'/'auto-continue' routes there) -
+// this module itself stays filesystem-free.
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
 import { countWithinTokenBudget, countRealUserTurns, INITIAL_HISTORY_TOKEN_BUDGET } from './session-history.js';
@@ -21,11 +38,128 @@ import { getCockpitBaseUrl } from './cockpit-endpoint.js';
 import { createTerminalOutput } from './terminal-output.js';
 const sessions = new Map();
 
-// Cross-session delegation (handshake trust + `/ask`) lives in delegation.js,
-// which takes these as constructor params instead of importing this module
-// back (would be a cycle). pushTurn/broadcast/broadcastSummary/findByName
-// are hoisted function declarations, so referencing them here before their
-// textual definition is safe.
+// Auto-pilot's terminal-outcome classifier (src/autopilot.js). Rows leave
+// `sessions` through THREE paths and only one of them is completion:
+// setState's 'closed'/'error' reap, handleError's own reap, and closeSession
+// (the supervisor's completion path, the DELETE route, and the user's "Close
+// session" button). A supervisor that can only test "is the row gone?" cannot
+// tell them apart - so on a crash or a human close it never stamps lastRunAt,
+// the pilot is due and lock-free on the very next heartbeat, and a session
+// dying at startup becomes a 15-second spawn loop.
+//
+// Like the approval interceptors below, the registry learns only that
+// listeners MAY exist here - never what a pilot is. Both hooks are documented
+// symmetrically for that reason.
+//
+// Any number of listeners may register via addSessionRemovedListener; each
+// registration is its own `{ fn }` record with its own unsubscribe, and every
+// one fires on every removal. setSessionRemovedListener is the legacy single
+// slot auto-pilot still uses: it replaces only its own previous record and
+// never touches add* registrations.
+const removedRegistrations = new Set();
+let legacyRemoved = null;
+
+export function addSessionRemovedListener(fn) {
+  const record = { fn };
+  removedRegistrations.add(record);
+  return () => { removedRegistrations.delete(record); };
+}
+
+export function setSessionRemovedListener(fn) {
+  if (legacyRemoved) removedRegistrations.delete(legacyRemoved);
+  legacyRemoved = null;
+  if (typeof fn === 'function') {
+    legacyRemoved = { fn };
+    removedRegistrations.add(legacyRemoved);
+  }
+}
+
+// Approval interceptors, e.g. auto-pilot's AskUserQuestion auto-answer hook
+// (src/autopilot.js + src/autopilot-answer.js). Consulted in
+// handleApprovalRequest BEFORE the row push and the broadcast, so the bell
+// never flickers for a question that is about to be auto-answered. Each
+// returns a PermissionResult, or null to pass. They run in registration
+// order and the first non-null decision wins; only when every one passes (or
+// throws) does the request fall through to today's behavior unchanged.
+//
+// Each MUST be synchronous: handleApprovalRequest is called from session.js's
+// canUseTool callback and pushes/broadcasts immediately afterwards. That is
+// safe - session.js registers the requestId in its own map (src/session.js:288)
+// BEFORE invoking this callback (:289), so an interceptor resolving
+// synchronously always finds its entry.
+//
+// Like the removed-listeners above, the registry learns only that hooks may
+// exist - never what a pilot is. Scoping to its own rows is each
+// interceptor's own job; they are process-global, and an unscoped one would
+// silently auto-answer questions in hand-driven sessions. Registration works
+// the same way too: addApprovalInterceptor for any number of `{ fn }`
+// records, setApprovalInterceptor as auto-pilot's legacy single slot.
+const interceptorRegistrations = [];
+let legacyInterceptor = null;
+
+function removeInterceptorRecord(record) {
+  const index = interceptorRegistrations.indexOf(record);
+  if (index !== -1) interceptorRegistrations.splice(index, 1);
+}
+
+export function addApprovalInterceptor(fn) {
+  const record = { fn };
+  interceptorRegistrations.push(record);
+  return () => removeInterceptorRecord(record);
+}
+
+export function setApprovalInterceptor(fn) {
+  if (legacyInterceptor) removeInterceptorRecord(legacyInterceptor);
+  legacyInterceptor = null;
+  if (typeof fn === 'function') {
+    legacyInterceptor = { fn };
+    interceptorRegistrations.push(legacyInterceptor);
+  }
+}
+
+// Rate-limit transition listeners: fired after row.rateLimitHit is set (by a
+// rejected rate_limit_event or the session-limit text) or cleared back to
+// null by a non-rejected rate_limit_event. Same `{ fn }` registration records
+// and throw isolation as the removed-listeners above.
+const rateLimitRegistrations = new Set();
+
+export function addRateLimitListener(fn) {
+  const record = { fn };
+  rateLimitRegistrations.add(record);
+  return () => { rateLimitRegistrations.delete(record); };
+}
+
+function notifyRateLimit(id, row) {
+  const event = { id, provider: row.provider, subscription: row.subscription ?? null, cwd: row.cwd, rateLimitHit: row.rateLimitHit ? { ...row.rateLimitHit } : null };
+  for (const { fn } of [...rateLimitRegistrations]) {
+    try {
+      fn(event);
+    } catch (err) {
+      console.error(`rate-limit listener failed for ${id}:`, err);
+    }
+  }
+}
+
+// The single place a row is dropped. `reason` is 'closed' or 'error'.
+function removeSession(id, reason) {
+  if (!sessions.delete(id)) return false;
+  for (const { fn } of [...removedRegistrations]) {
+    try {
+      fn({ id, reason });
+    } catch (err) {
+      console.error(`session-removed listener failed for ${id}:`, err);
+    }
+  }
+  return true;
+}
+
+// Cross-session delegation (handshake trust + `/ask`) lives in delegation.js
+// now - see that module's own comment for why it takes these as constructor
+// params instead of importing this module back (would be a cycle).
+// pushTurn/broadcast/broadcastSummary/findByName are function DECLARATIONS
+// further down this file - fully hoisted before any top-level statement
+// (this one included) runs, so referencing them here is safe regardless of
+// textual order.
 const delegation = createDelegation({ sessions, pushTurn, broadcast, broadcastSummary, findByName });
 export const getHandshakeSecret = delegation.getHandshakeSecret;
 export const regenerateHandshakeSecret = delegation.regenerateHandshakeSecret;
@@ -33,7 +167,7 @@ export const setSessionHandshake = delegation.setSessionHandshake;
 export const isSessionTrusted = delegation.isSessionTrusted;
 export const delegateTask = delegation.delegateTask;
 
-export function createSession({ cwd, resume, name, model, permissionMode, history, provider, subscription, effort, maxThinkingTokens, thinkingDisplay, autoContinue, rateLimitAction, chainList, chainOptions, chainedFrom, additionalDirectories, hideBuiltinPeerTools, startSessionImpl }) {
+export function createSession({ cwd, resume, name, model, permissionMode, history, provider, subscription, effort, maxThinkingTokens, thinkingDisplay, autoContinue, rateLimitAction, chainList, chainOptions, chainedFrom, additionalDirectories, hideBuiltinPeerTools, sdkOptions, startSessionImpl }) {
   // Authoritative uniqueness check for delegation names - this function has
   // no `await` before it and none until sessions.set() below, closing the
   // TOCTOU window server.js's own pre-check has (that check runs after
@@ -196,43 +330,48 @@ export function createSession({ cwd, resume, name, model, permissionMode, histor
   row.terminalOutput = createTerminalOutput();
   sessions.set(id, row);
 
+  // A synchronous start failure must not leave a handle-less row behind,
+  // and emits no removal event (the row never really existed).
   try {
-    row.handle = startSessionImpl({ additionalDirectories,
-    hideBuiltinPeerTools: row.hideBuiltinPeerTools,
-    cwd,
-    subscription: row.subscription,
-    resume,
-    model,
-    effort: row.effort,
-    maxThinkingTokens: row.maxThinkingTokens,
-    permissionMode: row.mode,
-    // Live turnIndex (session.js's turnCounter) must continue where the
-    // resumed transcript's real user turns leave off, not restart at 0 -
-    // otherwise rewind.js's resolveTurnUuid (which indexes into the whole
-    // transcript) targets the wrong message. `history` here is already the
-    // full fetched transcript (server.js), not the display-budget tail.
-    turnIndexOffset: history ? countRealUserTurns(history) : 0,
-    // Cross-session delegation for the session's own model: Claude takes
-    // `peers` in-process, Codex connects to the cockpit's HTTP MCP endpoint.
-    peers: peersFor(id),
-    cockpitMcp: getCockpitBaseUrl() ? { url: `${getCockpitBaseUrl()}/mcp/${id}`, token: row.token } : undefined,
-    onMessage: (msg) => handleMessage(id, msg),
-    onTerminalOutput: row.terminalOutput?.accept,
-    onStateChange: (state) => setState(id, state),
-    onError: (err) => handleError(id, err),
-    onApprovalRequest: (request) => handleApprovalRequest(id, request),
-    onApprovalResolved: (requestId) => handleApprovalResolved(id, requestId),
-    onQueueChange: (queue) => {
-      row.queue = queue;
-      broadcastQueue(id);
-    },
-    // MCP "needs-auth" badge - no row field to keep in sync; session.js's
-    // getMcpAuthPending() is the source of truth, this just tells any open
-    // MCP panel to re-fetch it (otherwise poll-on-open/refresh-button only,
-    // so a panel left open through an auth flow would show a stale badge).
-    onMcpAuthRequest: () => broadcastMcpAuth(id),
-    onMcpAuthResolved: () => broadcastMcpAuth(id),
-  });
+    row.handle = startSessionImpl({
+      additionalDirectories,
+      hideBuiltinPeerTools: row.hideBuiltinPeerTools,
+      cwd,
+      subscription: row.subscription,
+      resume,
+      model,
+      effort: row.effort,
+      maxThinkingTokens: row.maxThinkingTokens,
+      permissionMode: row.mode,
+      sdkOptions,
+      // Live turnIndex (session.js's turnCounter) must continue where the
+      // resumed transcript's real user turns leave off, not restart at 0 -
+      // otherwise rewind.js's resolveTurnUuid (which indexes into the whole
+      // transcript) targets the wrong message. `history` here is already the
+      // full fetched transcript (server.js), not the display-budget tail.
+      turnIndexOffset: history ? countRealUserTurns(history) : 0,
+      // Cross-session delegation for the session's own model: Claude takes
+      // `peers` in-process, Codex connects to the cockpit's HTTP MCP endpoint.
+      peers: peersFor(id),
+      cockpitMcp: getCockpitBaseUrl() ? { url: `${getCockpitBaseUrl()}/mcp/${id}`, token: row.token } : undefined,
+      onMessage: (msg) => handleMessage(id, msg),
+      onTerminalOutput: row.terminalOutput?.accept,
+      onStateChange: (state) => setState(id, state),
+      onError: (err) => handleError(id, err),
+      onApprovalRequest: (request) => handleApprovalRequest(id, request),
+      onApprovalResolved: (requestId) => handleApprovalResolved(id, requestId),
+      onApprovalCancelled: (requestId) => handleApprovalResolved(id, requestId),
+      onQueueChange: (queue) => {
+        row.queue = queue;
+        broadcastQueue(id);
+      },
+      // MCP "needs-auth" badge - no row field to keep in sync; session.js's
+      // getMcpAuthPending() is the source of truth, this just tells any open
+      // MCP panel to re-fetch it (otherwise poll-on-open/refresh-button only,
+      // so a panel left open through an auth flow would show a stale badge).
+      onMcpAuthRequest: () => broadcastMcpAuth(id),
+      onMcpAuthResolved: () => broadcastMcpAuth(id),
+    });
   } catch (err) {
     cleanupClosedRow(row);
     sessions.delete(id);
@@ -350,11 +489,11 @@ function cleanupClosedRow(row) {
   clearChainWatch(row);
   clearUsageBroadcastTimer(row);
   row.unsubscribeAccountLimits?.();
-  // session.js's close() only interrupts the current turn; its `result`
-  // still arrives asynchronously, but sessions.delete(id) runs
-  // synchronously, so handleMessage would find nothing and skip the
-  // tag-claim/relay - stranding a delegation origin forever if not failed
-  // explicitly here first.
+  // For a delegated turn: session.js's close() only interrupts the current
+  // turn; its `result` still arrives asynchronously, but removeSession(id,
+  // 'closed') below runs synchronously, so handleMessage would find nothing
+  // and skip the tag-claim/relay - stranding a delegation origin forever if
+  // not failed explicitly here first.
   delegation.failPendingDelegations(row, 'the target session was closed before it replied');
   row.terminalOutput?.close();
 }
@@ -367,7 +506,7 @@ export function closeSession(id) {
   if (!row) return false;
   cleanupClosedRow(row);
   row.handle.close();
-  sessions.delete(id);
+  removeSession(id, 'closed');
   return true;
 }
 
@@ -387,13 +526,21 @@ export function closeAllSessions() {
 }
 
 // Test-only: drop all rows so test files don't leak state into each other
-// via this module's singleton map.
+// via this module's singleton map. Also drops every process-global hook
+// registration (removal listeners, approval interceptors and rate-limit
+// listeners, legacy slots included), for the same reason - one registered by one test file would
+// otherwise keep firing for every other file's sessions.
 export function _reset() {
   for (const row of sessions.values()) {
     row.unsubscribeAccountLimits?.();
     row.terminalOutput?.close();
   }
   sessions.clear();
+  removedRegistrations.clear();
+  legacyRemoved = null;
+  interceptorRegistrations.length = 0;
+  legacyInterceptor = null;
+  rateLimitRegistrations.clear();
   accountUsageCache.clear();
 }
 
@@ -830,6 +977,7 @@ function onRateLimitHit(id, { detail } = {}) {
   if (!row) return;
   logChain(row, { event: 'limit-hit', detail, action: row.autoContinue ? 'wait' : row.rateLimitAction });
   if (row.autoContinue) scheduleAutoContinue(id);
+  notifyRateLimit(id, row);
   if (row.chainedTo || !row.chainList.length) return;
   if (row.rateLimitAction !== 'ask' && row.rateLimitAction !== 'chain') return;
   if (!chainCandidates(row).length) {
@@ -887,6 +1035,11 @@ export function resolveApproval(id, requestId, decision) {
   // removed request must remain idempotent.
   handleApprovalResolved(id, requestId);
   return resolved;
+}
+
+export function pendingApprovalsOf(id) {
+  const row = sessions.get(id);
+  return row ? [...row.pendingApprovals] : [];
 }
 
 // Refetches the full transcript and returns whatever falls before the
@@ -1026,7 +1179,7 @@ function setState(id, state) {
   // lookup empty and silently skip that cleanup.
   if (state === 'closed') {
     cleanupClosedRow(row);
-    sessions.delete(id);
+    removeSession(id, 'closed');
   }
 }
 
@@ -1086,6 +1239,7 @@ function handleMessage(id, message) {
       row.chainOffer = false;
       clearAutoContinueTimer(row);
       clearChainWatch(row);
+      notifyRateLimit(id, row);
     }
     broadcastSummary(id);
   }
@@ -1135,6 +1289,7 @@ function handleMessage(id, message) {
       row.chainOffer = false;
       clearAutoContinueTimer(row);
       clearChainWatch(row);
+      notifyRateLimit(id, row);
       broadcastSummary(id);
     }
   }
@@ -1611,6 +1766,41 @@ function clearUsageBroadcastTimer(row) {
 
 function handleApprovalRequest(id, request) {
   const row = sessions.get(id);
+  if (row && interceptorRegistrations.length) {
+    let decision = null;
+    for (const { fn } of [...interceptorRegistrations]) {
+      try {
+        decision = fn({ row, request });
+      } catch (err) {
+        // Falling through to a human beats stranding the tool call.
+        console.error(`approval interceptor failed for ${id}:`, err);
+        decision = null;
+      }
+      if (decision) break;
+    }
+    if (decision) {
+      // Straight to the handle, not the exported resolveApproval() above:
+      // there is no pendingApprovals entry to splice (we never pushed one)
+      // and an auto-answer never grants an always-allow scope. It also cannot
+      // double-resolve - session.js's resolveApproval deletes before
+      // resolving (src/session.js:650-652), so a human click racing this is a
+      // no-op returning false.
+      //
+      // `row.handle` is null for the brief instant between sessions.set()
+      // and startSessionImpl() returning (createSession above) - unreachable
+      // today (no provider invokes onApprovalRequest synchronously from
+      // inside its own startSession, and the interceptor's own `runs` lookup
+      // can't match a row that young either), but this is an exported,
+      // generic, process-global hook, so a future caller reaching this with
+      // a null handle must not have its request silently dropped.
+      if (row.handle) {
+        row.handle.resolveApproval(request.requestId, decision);
+        return;
+      }
+      // No handle yet - fall through to the push/broadcast below so a human
+      // sees it, rather than resolving nothing and returning.
+    }
+  }
   if (row) {
     if (!row.pendingApprovals.some((r) => r.requestId === request.requestId)) {
       row.pendingApprovals.push(request);
@@ -1665,13 +1855,20 @@ function handleError(id, err) {
   // The only reap for an errored row - setState deliberately skips 'error'
   // so this cleanup runs first against a still-live row.
   row.terminalOutput?.close();
-  sessions.delete(id);
+  removeSession(id, 'error');
 }
 
 function broadcastSummary(id) {
   const row = sessions.get(id);
   if (!row) return;
   broadcast(id, { type: 'cockpit:state', session: toSummary(row) });
+}
+
+// For a supervisor telling a row's tabs about state the registry does not own
+// (superagent's live capability); only cockpit frames, never an SDK message.
+export function notifyClients(id, frame) {
+  if (typeof frame?.type !== 'string' || !frame.type.startsWith('cockpit:')) throw new Error('notifyClients only sends cockpit: frames');
+  broadcast(id, frame);
 }
 
 function sendRaw(ws, data) {

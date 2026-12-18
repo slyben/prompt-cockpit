@@ -69,6 +69,26 @@ test('attachClient sends hello then replays buffered messages', () => {
   assert.equal(ws.sent[1].message.subtype, 'init');
 });
 
+test('notifyClients sends to attached clients and refuses non-cockpit frames', () => {
+  registry._reset();
+  const row = registry.createSession({ cwd: '/tmp', startSessionImpl: fakeStartSession() });
+  const ws = fakeWs();
+  const detached = fakeWs();
+  registry.attachClient(row.id, ws);
+  registry.attachClient(row.id, detached);
+  registry.detachClient(row.id, detached);
+  ws.sent.length = 0;
+  detached.sent.length = 0;
+  registry.notifyClients(row.id, { type: 'cockpit:capabilities', live: true });
+  assert.deepEqual(ws.sent, [{ type: 'cockpit:capabilities', live: true }]);
+  assert.deepEqual(detached.sent, []);
+  registry.notifyClients('unknown-id', { type: 'cockpit:capabilities', live: true });
+  assert.throws(() => registry.notifyClients(row.id, { type: 'sdk:message', message: {} }), /cockpit:/);
+  assert.throws(() => registry.notifyClients(row.id, {}), /cockpit:/);
+  assert.throws(() => registry.notifyClients('unknown-id', { type: 'state' }), /cockpit:/);
+  assert.equal(ws.sent.length, 1);
+});
+
 test('providerSessionId tracks message.session_id; toSummary derives the legacy claudeSessionId alias from it for a Claude row', () => {
   registry._reset();
   const startSessionImpl = fakeStartSession();
@@ -1548,6 +1568,357 @@ test('a crash after a rate-limit hit disarms auto-continue instead of resurrecti
 
   assert.equal((impl.allInputs || []).length, inputsBefore);
   assert.equal(row.state, 'error');
+});
+
+test('setSessionRemovedListener fires with reason "closed" for an explicit close', () => {
+  registry._reset();
+  const seen = [];
+  registry.setSessionRemovedListener((e) => seen.push(e));
+  try {
+    const row = registry.createSession({ cwd: '/tmp', startSessionImpl: fakeStartSession() });
+    registry.closeSession(row.id);
+    assert.deepEqual(seen, [{ id: row.id, reason: 'closed' }]);
+    // Already gone - a second close must not fire it again.
+    registry.closeSession(row.id);
+    assert.equal(seen.length, 1);
+  } finally {
+    registry._reset();
+  }
+});
+
+test('setSessionRemovedListener fires with reason "closed" when the handle ends on its own', () => {
+  registry._reset();
+  const seen = [];
+  registry.setSessionRemovedListener((e) => seen.push(e));
+  try {
+    const impl = fakeStartSession();
+    const row = registry.createSession({ cwd: '/tmp', startSessionImpl: impl });
+    impl.emitState('closed');
+    assert.deepEqual(seen, [{ id: row.id, reason: 'closed' }]);
+  } finally {
+    registry._reset();
+  }
+});
+
+test('setSessionRemovedListener fires once with reason "error" for a crash', () => {
+  registry._reset();
+  const seen = [];
+  registry.setSessionRemovedListener((e) => seen.push(e));
+  try {
+    // emitError mirrors production: onStateChange('error') then onError.
+    const impl = fakeStartSession();
+    const row = registry.createSession({ cwd: '/tmp', name: 'A', startSessionImpl: impl });
+    impl.emitError(new Error('CLI died'));
+    assert.deepEqual(seen, [{ id: row.id, reason: 'error' }]);
+  } finally {
+    registry._reset();
+  }
+});
+
+test('a throwing session-removed listener does not break session teardown', () => {
+  registry._reset();
+  registry.setSessionRemovedListener(() => { throw new Error('listener blew up'); });
+  try {
+    const row = registry.createSession({ cwd: '/tmp', startSessionImpl: fakeStartSession() });
+    assert.equal(registry.closeSession(row.id), true);
+    assert.equal(registry.get(row.id), undefined);
+  } finally {
+    registry._reset();
+  }
+});
+
+test('_reset clears the session-removed listener so test files cannot leak one', () => {
+  registry._reset();
+  const seen = [];
+  registry.setSessionRemovedListener((e) => seen.push(e));
+  registry._reset();
+  const row = registry.createSession({ cwd: '/tmp', startSessionImpl: fakeStartSession() });
+  registry.closeSession(row.id);
+  assert.deepEqual(seen, []);
+  registry._reset();
+});
+
+test('setApprovalInterceptor resolves a request before the row or any client ever sees it', () => {
+  registry._reset();
+  const seen = [];
+  registry.setApprovalInterceptor(({ row, request }) => {
+    seen.push({ id: row.id, toolName: request.toolName });
+    return { behavior: 'allow', updatedInput: { answered: true } };
+  });
+  try {
+    const impl = fakeStartSession();
+    const row = registry.createSession({ cwd: '/tmp', startSessionImpl: impl });
+    const ws = fakeWs();
+    registry.attachClient(row.id, ws);
+    ws.sent.length = 0;
+
+    const decision = impl.emitApprovalRequest({ questions: [] });
+
+    assert.equal(seen.length, 1);
+    assert.equal(row.pendingApprovals.length, 0, 'never pushed - the bell must not flicker');
+    assert.equal(ws.sent.some((m) => m.type === 'cockpit:approval-request'), false, 'never broadcast');
+    return decision.then((d) => assert.deepEqual(d, { behavior: 'allow', updatedInput: { answered: true } }));
+  } finally {
+    registry._reset();
+  }
+});
+
+test('an interceptor returning null falls through to today\'s behavior unchanged', () => {
+  registry._reset();
+  registry.setApprovalInterceptor(() => null);
+  try {
+    const impl = fakeStartSession();
+    const row = registry.createSession({ cwd: '/tmp', startSessionImpl: impl });
+    const ws = fakeWs();
+    registry.attachClient(row.id, ws);
+    ws.sent.length = 0;
+
+    impl.emitApprovalRequest({});
+
+    assert.equal(row.pendingApprovals.length, 1);
+    assert.equal(ws.sent.filter((m) => m.type === 'cockpit:approval-request').length, 1);
+  } finally {
+    registry._reset();
+  }
+});
+
+test('a throwing interceptor falls through rather than stranding the tool call', () => {
+  registry._reset();
+  registry.setApprovalInterceptor(() => { throw new Error('interceptor blew up'); });
+  try {
+    const impl = fakeStartSession();
+    const row = registry.createSession({ cwd: '/tmp', startSessionImpl: impl });
+    impl.emitApprovalRequest({});
+    assert.equal(row.pendingApprovals.length, 1);
+  } finally {
+    registry._reset();
+  }
+});
+
+test('final fix wave, item 4: an interceptor decision arriving before row.handle is set falls through to a human instead of being dropped', () => {
+  registry._reset();
+  registry.setApprovalInterceptor(() => ({ behavior: 'allow' }));
+  try {
+    // row.handle is only assigned once startSessionImpl RETURNS
+    // (session-registry.js's createSession) - calling onApprovalRequest
+    // synchronously from inside startSessionImpl itself, before returning
+    // the handle, reproduces that brief window for real rather than faking
+    // row.handle = null after the fact.
+    const startSessionImpl = (opts) => {
+      opts.onApprovalRequest({ requestId: 'req-early', toolName: 'ExitPlanMode', input: {}, title: 'Exit plan mode?' });
+      return { resolveApproval: () => { throw new Error('must not be called - handle was still null'); } };
+    };
+    const row = registry.createSession({ cwd: '/tmp', startSessionImpl });
+
+    assert.equal(row.pendingApprovals.length, 1, 'falls through to the pending-approvals queue rather than dropping the request');
+    assert.equal(row.pendingApprovals[0].requestId, 'req-early');
+  } finally {
+    registry._reset();
+  }
+});
+
+test('addApprovalInterceptor: first non-null decision wins, in registration order', async () => {
+  registry._reset();
+  try {
+    const calls = [];
+    registry.addApprovalInterceptor(() => { calls.push('a'); return null; });
+    registry.addApprovalInterceptor(() => { calls.push('b'); return { behavior: 'deny', message: 'from b' }; });
+    registry.addApprovalInterceptor(() => { calls.push('c'); return { behavior: 'allow' }; });
+    const impl = fakeStartSession();
+    const row = registry.createSession({ cwd: '/tmp', startSessionImpl: impl });
+    const ws = fakeWs(); registry.attachClient(row.id, ws); ws.sent.length = 0;
+    const decision = impl.emitApprovalRequest({});
+    assert.deepEqual(calls, ['a', 'b']);
+    assert.equal(row.pendingApprovals.length, 0);
+    assert.equal(ws.sent.some((m) => m.type === 'cockpit:approval-request'), false);
+    assert.deepEqual(await decision, { behavior: 'deny', message: 'from b' });
+  } finally { registry._reset(); }
+});
+
+test('approval falls through when every interceptor returns null', () => {
+  registry._reset();
+  try {
+    registry.addApprovalInterceptor(() => null);
+    registry.setApprovalInterceptor(() => null);
+    const impl = fakeStartSession();
+    const row = registry.createSession({ cwd: '/tmp', startSessionImpl: impl });
+    const ws = fakeWs(); registry.attachClient(row.id, ws); ws.sent.length = 0;
+    impl.emitApprovalRequest({});
+    assert.equal(row.pendingApprovals.length, 1);
+    assert.equal(ws.sent.filter((m) => m.type === 'cockpit:approval-request').length, 1);
+  } finally { registry._reset(); }
+});
+
+test('a throwing interceptor does not block later interceptors', async () => {
+  registry._reset();
+  try {
+    registry.addApprovalInterceptor(() => { throw new Error('boom'); });
+    registry.addApprovalInterceptor(() => ({ behavior: 'deny', message: 'second' }));
+    const impl = fakeStartSession();
+    const row = registry.createSession({ cwd: '/tmp', startSessionImpl: impl });
+    const decision = impl.emitApprovalRequest({});
+    assert.equal(row.pendingApprovals.length, 0);
+    assert.deepEqual(await decision, { behavior: 'deny', message: 'second' });
+  } finally { registry._reset(); }
+});
+
+test('setApprovalInterceptor replaces only the legacy slot', () => {
+  registry._reset();
+  try {
+    const seen = [];
+    registry.addApprovalInterceptor(() => { seen.push('added'); return null; });
+    registry.setApprovalInterceptor(() => { seen.push('legacy-1'); return null; });
+    registry.setApprovalInterceptor(() => { seen.push('legacy-2'); return null; });
+    const impl = fakeStartSession();
+    registry.createSession({ cwd: '/tmp', startSessionImpl: impl });
+    impl.emitApprovalRequest({});
+    assert.deepEqual(seen, ['added', 'legacy-2']);
+    registry.setApprovalInterceptor(null);
+    seen.length = 0;
+    impl.emitApprovalRequest({});
+    assert.deepEqual(seen, ['added']);
+  } finally { registry._reset(); }
+});
+
+test('the same function via add and set is two independent registrations', () => {
+  registry._reset();
+  try {
+    let count = 0;
+    const fn = () => { count += 1; return null; };
+    const off = registry.addApprovalInterceptor(fn);
+    registry.setApprovalInterceptor(fn);
+    const impl = fakeStartSession();
+    registry.createSession({ cwd: '/tmp', startSessionImpl: impl });
+    impl.emitApprovalRequest({});
+    assert.equal(count, 2);
+    registry.setApprovalInterceptor(null);
+    impl.emitApprovalRequest({});
+    assert.equal(count, 3);
+    off();
+    impl.emitApprovalRequest({});
+    assert.equal(count, 3);
+  } finally { registry._reset(); }
+});
+
+test('duplicate add registrations unsubscribe independently', () => {
+  registry._reset();
+  try {
+    const seen = [];
+    const fn = (e) => seen.push(e.reason);
+    const off1 = registry.addSessionRemovedListener(fn);
+    registry.addSessionRemovedListener(fn);
+    off1();
+    const row = registry.createSession({ cwd: '/tmp', startSessionImpl: fakeStartSession() });
+    registry.closeSession(row.id);
+    assert.deepEqual(seen, ['closed']);
+  } finally { registry._reset(); }
+});
+
+test('removed listeners: every listener fires; a throwing one does not block later ones', () => {
+  registry._reset();
+  try {
+    const seen = [];
+    registry.addSessionRemovedListener(() => { throw new Error('boom'); });
+    registry.addSessionRemovedListener((e) => seen.push(['added', e.reason]));
+    registry.setSessionRemovedListener((e) => seen.push(['legacy', e.reason]));
+    const row = registry.createSession({ cwd: '/tmp', startSessionImpl: fakeStartSession() });
+    registry.closeSession(row.id);
+    assert.deepEqual(seen, [['added', 'closed'], ['legacy', 'closed']]);
+  } finally { registry._reset(); }
+});
+
+test('unsubscribe is idempotent and safe during dispatch', () => {
+  registry._reset();
+  try {
+    const seen = [];
+    let off2;
+    registry.addSessionRemovedListener(() => { seen.push(1); off2(); });
+    off2 = registry.addSessionRemovedListener(() => seen.push(2));
+    const row = registry.createSession({ cwd: '/tmp', startSessionImpl: fakeStartSession() });
+    registry.closeSession(row.id);
+    off2();
+    const row2 = registry.createSession({ cwd: '/tmp', startSessionImpl: fakeStartSession() });
+    registry.closeSession(row2.id);
+    assert.deepEqual(seen, [1, 2, 1]);
+  } finally { registry._reset(); }
+});
+
+test('addRateLimitListener fires on a rejected rate_limit_event and on its clear', () => {
+  registry._reset();
+  try {
+    const seen = [];
+    registry.addRateLimitListener((e) => seen.push(e));
+    const impl = fakeStartSession();
+    const row = registry.createSession({ cwd: '/tmp', startSessionImpl: impl });
+    impl.emitMessage({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: 1900000000, rateLimitType: 'five_hour' } });
+    impl.emitMessage({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed' } });
+    impl.emitMessage({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed' } });
+    assert.deepEqual(seen, [
+      { id: row.id, provider: row.provider, subscription: 'default', cwd: '/tmp', rateLimitHit: { resetsAt: 1900000000 * 1000 + 60_000, rateLimitType: 'five_hour' } }, // + AUTO_CONTINUE_BUFFER_MS
+      { id: row.id, provider: row.provider, subscription: 'default', cwd: '/tmp', rateLimitHit: null },
+    ]);
+  } finally { registry._reset(); }
+});
+
+test('addRateLimitListener fires when a later successful non-Claude turn clears a provider error limit', async () => {
+  registry._reset();
+  try {
+    const seen = [];
+    registry.addRateLimitListener((e) => seen.push(e.rateLimitHit?.rateLimitType ?? null));
+    const impl = fakeStartSession({ codexRateLimits: async () => ({}) });
+    registry.createSession({ cwd: '/tmp', provider: 'codex', startSessionImpl: impl });
+    impl.emitMessage({ type: 'result', is_error: true, codex_error_info: 'usageLimitExceeded', error: 'limit' });
+    impl.emitMessage({ type: 'result', is_error: false });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(seen, ['provider_error_text', null]);
+  } finally { registry._reset(); }
+});
+
+test('addRateLimitListener fires on the session-limit text path', () => {
+  registry._reset();
+  try {
+    const seen = [];
+    registry.addRateLimitListener((e) => seen.push(e));
+    const impl = fakeStartSession();
+    registry.createSession({ cwd: '/tmp', startSessionImpl: impl });
+    impl.emitMessage({ type: 'assistant', message: { content: [{ type: 'text', text: "You've hit your session limit · resets 2:10am (Europe/Paris)" }] } });
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].rateLimitHit.rateLimitType, 'session_limit_text');
+    assert.equal(typeof seen[0].rateLimitHit.resetsAt, 'number');
+  } finally { registry._reset(); }
+});
+
+test('a throwing rate-limit listener does not break message handling', () => {
+  registry._reset();
+  try {
+    registry.addRateLimitListener(() => { throw new Error('boom'); });
+    const impl = fakeStartSession();
+    const row = registry.createSession({ cwd: '/tmp', startSessionImpl: impl });
+    const ws = fakeWs(); registry.attachClient(row.id, ws); ws.sent.length = 0;
+    impl.emitMessage({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: 1900000000, rateLimitType: 'five_hour' } });
+    assert.equal(row.rateLimitHit.rateLimitType, 'five_hour');
+    assert.ok(ws.sent.length > 0, 'summary and message broadcasts still happen');
+  } finally { registry._reset(); }
+});
+
+test('createSession forwards sdkOptions to the provider start function', () => {
+  registry._reset();
+  try {
+    const impl = fakeStartSession();
+    registry.createSession({ cwd: '/tmp', startSessionImpl: impl, sdkOptions: { maxTurns: 5 } });
+    assert.deepEqual(impl.lastOpts.sdkOptions, { maxTurns: 5 });
+  } finally { registry._reset(); }
+});
+
+test('createSession leaves no row behind when the start function throws', () => {
+  registry._reset();
+  try {
+    const removed = [];
+    registry.addSessionRemovedListener((e) => removed.push(e));
+    assert.throws(() => registry.createSession({ cwd: '/tmp', startSessionImpl: () => { throw new Error('spawn failed'); } }), /spawn failed/);
+    assert.equal(registry.list().length, 0);
+    assert.deepEqual(removed, []);
+  } finally { registry._reset(); }
 });
 
 // 2026-09-02 review, finding #1: production always calls

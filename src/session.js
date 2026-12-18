@@ -171,12 +171,35 @@ function createInputQueue() {
   };
 }
 
+export const SDK_PASSTHROUGH_KEYS = ['additionalDirectories', 'maxTurns', 'allowedTools', 'disallowedTools', 'tools', 'settingSources', 'strictMcpConfig'];
+
+function mergeHooks(base, extra) {
+  if (!extra) return base;
+  const merged = { ...base };
+  for (const [event, matchers] of Object.entries(extra)) {
+    merged[event] = [...(base[event] || []), ...matchers];
+  }
+  return merged;
+}
+
 /**
- * Start a session. Returns a handle with pushInput/close/interrupt/
- * setMode/resolveApproval and queue-pane ops (listQueue/removeQueued/
- * reorderQueue/sendNow). `onApprovalRequest` fires for any gated tool.
+ * Start a session. Returns a handle with `pushInput(text)`, `close()`,
+ * `interrupt()`, `setMode(mode)`, `resolveApproval(requestId, decision)`,
+ * and the queue-pane operations `listQueue()`/`removeQueued(queueId)`/
+ * `reorderQueue(queueIds)`/`sendNow(queueId)`. `onMessage`
+ * fires for every SDK message, `onStateChange` for coarse
+ * idle/running/closed/error transitions, `onApprovalRequest` when any tool
+ * needs a one-off client-side decision (default/plan mode, any tool the
+ * CLI doesn't resolve itself - not just ExitPlanMode), `onQueueChange` with
+ * the current queue snapshot whenever it changes.
+ * `sdkOptions.hooks` appends extra hook matchers per event after cockpit's
+ * own (cockpit's hooks stay first); only the superagent runner passes it.
+ * `sdkOptions.noPeers` leaves out the cockpit ask_session/list_sessions tools.
+ * `sdkOptions.interceptEveryPermission` skips the auto-allow shortcut in
+ * canUseTool so every call reaches onApprovalRequest; only the superagent
+ * runner passes it.
  */
-export function startSession({ cwd, additionalDirectories, resume, model, effort, subscription, maxThinkingTokens, permissionMode, turnIndexOffset = 0, onMessage, onStateChange, onError, onApprovalRequest, onQueueChange, onMcpAuthRequest, onMcpAuthResolved, onTerminalOutput, peers, hideBuiltinPeerTools, queryImpl = query, readGitGuardSettingsImpl = readGitGuardSettings, validateCommitCommandImpl = validateCommitCommand }) {
+export function startSession({ cwd, additionalDirectories, resume, model, effort, subscription, maxThinkingTokens, permissionMode, turnIndexOffset = 0, onMessage, onStateChange, onError, onApprovalRequest, onApprovalCancelled, onQueueChange, onMcpAuthRequest, onMcpAuthResolved, onTerminalOutput, peers, hideBuiltinPeerTools, sdkOptions, queryImpl = query, readGitGuardSettingsImpl = readGitGuardSettings, validateCommitCommandImpl = validateCommitCommand }) {
   const inputQueue = createInputQueue();
   let currentMode = permissionMode || 'default';
   const resultEpoch = createResultEpochTracker();
@@ -211,6 +234,11 @@ export function startSession({ cwd, additionalDirectories, resume, model, effort
   // sentinel result could defeat by flipping to 'idle' mid-turn.
   let sentinelResolved = false;
 
+  const passthrough = {};
+  for (const key of SDK_PASSTHROUGH_KEYS) {
+    if (sdkOptions?.[key] !== undefined) passthrough[key] = sdkOptions[key];
+  }
+
   const safetyRecheck = createSafetyRecheck({
     getMode: () => currentMode,
     setCliMode: (mode) => handle.setPermissionMode(mode),
@@ -219,11 +247,116 @@ export function startSession({ cwd, additionalDirectories, resume, model, effort
     onRestoreError: () => { currentMode = 'default'; },
   });
 
+  // Keep the guard in Cockpit's SDK callback rather than user-managed
+  // Claude settings. Read the server-wide value on every Bash call so a
+  // settings change takes effect immediately, not on restart.
+  // Extra hooks from sdkOptions.hooks run after these.
+  const cockpitHooks = {
+    PostToolBatch: [{ hooks: [safetyRecheck.postToolBatch] }],
+    PreToolUse: [
+      { hooks: [safetyRecheck.preToolUse] },
+      {
+        matcher: 'Bash|PowerShell',
+        hooks: [
+          async (hookInput) => {
+            const command = hookInput.tool_input?.command;
+            const pull = await pullGuardDenial(command);
+            const denial = pull || await commandDenial(command, { background: hookInput.tool_input?.run_in_background });
+            if (!denial) return { continue: true };
+            const notice = blockedCommandMessage(command, denial);
+            if (!pull) delete notice.cockpit_popup; // routine blocks stay in the transcript
+            onMessage(notice);
+            return { continue: true, hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: denial } };
+          },
+        ],
+      },
+      {
+        matcher: 'Bash|PowerShell',
+        hooks: [
+          async (hookInput) => {
+            const command = hookInput.tool_input?.command;
+            const rootDenial = await rootFolderGuard(command, hookInput.cwd || cwd);
+            if (rootDenial) return { continue: true, hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: rootDenial } };
+            const confirmation = await commandConfirmation(command, hookInput.cwd || cwd, { background: hookInput.tool_input?.run_in_background });
+            if (confirmation) {
+              const { denial: refusal, ...prompt } = confirmation;
+              const requestId = randomUUID();
+              const allowPush = await new Promise((resolve) => {
+                if (!onApprovalRequest) {
+                  resolve(false);
+                  return;
+                }
+                pendingGitPushApprovals.set(requestId, resolve);
+                try {
+                  onApprovalRequest({
+                    requestId,
+                    approvalKind: 'git-push',
+                    ...prompt,
+                    input: { command, cwd },
+                  });
+                } catch {
+                  pendingGitPushApprovals.delete(requestId);
+                  resolve(false);
+                }
+              });
+              if (!allowPush) {
+                return {
+                  continue: true,
+                  hookSpecificOutput: {
+                    hookEventName: 'PreToolUse',
+                    permissionDecision: 'deny',
+                    permissionDecisionReason: refusal,
+                  },
+                };
+              }
+            }
+
+            const guard = await readGitGuardSettingsImpl(cwd).catch(() => ({ mode: 'all', validateCommitMessage: false }));
+            const tripsAttributionGuard = commandTripsGuard(command, guard.mode);
+            const commitValidation = guard.mode !== 'off' && guard.validateCommitMessage
+              ? await validateCommitCommandImpl(command, cwd).catch((err) => ({
+                checked: true,
+                valid: false,
+                reason: `could not validate the commit message: ${err.message || err}`,
+              }))
+              : { checked: false, valid: true };
+            if (!tripsAttributionGuard && (!commitValidation.checked || commitValidation.valid)) return { continue: true };
+            if (!commitValidation.valid) {
+              return {
+                continue: true,
+                hookSpecificOutput: {
+                  hookEventName: 'PreToolUse',
+                  permissionDecision: 'deny',
+                  permissionDecisionReason: `Blocked by Cockpit's git commit guard: ${commitValidation.reason}. Follow the scoped format and retry.`,
+                },
+              };
+            }
+            return {
+              continue: true,
+              hookSpecificOutput: {
+                hookEventName: 'PreToolUse',
+                permissionDecision: 'deny',
+                permissionDecisionReason: guard.mode === 'all'
+                  ? 'Blocked by Cockpit\'s git commit guard: this command contains AI attribution text. Retry without the attribution.'
+                  : 'Blocked by Cockpit\'s git commit guard: this commit or PR includes AI attribution text. Retry without the attribution.',
+              },
+            };
+          },
+        ],
+      },
+    ],
+  };
+
+  // Both sources add up: the server's own additionalDirectories and the
+  // superagent's sdkOptions ones, the peer-tool hiding and a worker's own
+  // disallowedTools.
+  const additionalDirs = [...(additionalDirectories || []), ...(sdkOptions?.additionalDirectories || [])];
+  const disallowedTools = [...(hideBuiltinPeerTools ? BUILTIN_PEER_TOOLS : []), ...(sdkOptions?.disallowedTools || [])];
+
   const handle = queryImpl({
     prompt: inputQueue,
     options: {
       cwd,
-      additionalDirectories,
       env: claudeSubscriptionEnv(subscription),
       resume,
       model,
@@ -237,13 +370,14 @@ export function startSession({ cwd, additionalDirectories, resume, model, effort
       // still initializing. null means the SDK/model default, so omit it.
       ...(maxThinkingTokens != null ? { maxThinkingTokens } : {}),
       permissionMode: currentMode,
-      systemPrompt: { type: 'preset', preset: 'claude_code', append: ASK_SYSTEM_PROMPT_APPEND },
+      systemPrompt: { type: 'preset', preset: 'claude_code', append: sdkOptions?.appendSystemPrompt ? `${ASK_SYSTEM_PROMPT_APPEND}
+
+${sdkOptions.appendSystemPrompt}` : ASK_SYSTEM_PROMPT_APPEND },
       enableFileCheckpointing: true,
-      // The CLI's own ListAgents/SendMessage overlap ask_session but only reach
-      // Claude sessions by auto-generated names, so the operator can hide them.
-      ...(hideBuiltinPeerTools ? { disallowedTools: BUILTIN_PEER_TOOLS } : {}),
       // Lets the model call ask_session/list_sessions (cross-session delegation).
-      ...(peers ? { mcpServers: { [COCKPIT_TOOLS_SERVER]: createCockpitToolsServer(peers) } } : {}),
+      // Superagent workers opt out (sdkOptions.noPeers): their attempt must not
+      // reach other sessions.
+      ...(peers && !sdkOptions?.noPeers ? { mcpServers: { [COCKPIT_TOOLS_SERVER]: createCockpitToolsServer(peers) } } : {}),
       // 'bypassPermissions' rejects at setPermissionMode() time without
       // this: cycling into it otherwise throws "not launched with
       // --dangerously-skip-permissions", which looked like the mode button
@@ -259,7 +393,8 @@ export function startSession({ cwd, additionalDirectories, resume, model, effort
         // it the way other modes auto-allow everything else just passes
         // `input` straight back, which the tool reads as "user did not
         // answer" (empty `answers`), so it either parks forever or silently
-        // resolves empty instead of prompting.
+        // resolves empty instead of prompting. Superagent workers set
+        // sdkOptions.interceptEveryPermission so every ask reaches onApprovalRequest.
         // A safety-check ask is the CLI insisting on a person, in any mode.
         // A compound command reports 'subcommandResults', with a reason only
         // when a safety check is nested inside it.
@@ -267,23 +402,37 @@ export function startSession({ cwd, additionalDirectories, resume, model, effort
           || (opts.decisionReasonType === 'subcommandResults' && Boolean(opts.decisionReason));
         const downgraded = safetyRecheck.isDowngraded();
         if (safetyRecheck.isDowngradedFor(opts.toolUseID)) safetyRecheck.restore(opts.toolUseID);
-        if (toolName !== 'AskUserQuestion' && !safetyCheck && !downgraded && (AUTO_ALLOW_MODES.has(currentMode) || alwaysAllowTools.has(toolName))) {
+        if (!sdkOptions?.interceptEveryPermission && toolName !== 'AskUserQuestion' && !safetyCheck && !downgraded && (AUTO_ALLOW_MODES.has(currentMode) || alwaysAllowTools.has(toolName))) {
           return { behavior: 'allow', updatedInput: input };
         }
         return new Promise((resolve) => {
           const requestId = randomUUID();
-          pendingApprovals.set(requestId, { resolve, toolName });
+          const signal = opts?.signal;
+          const cancel = () => {
+            if (!pendingApprovals.delete(requestId)) return;
+            resolve({ behavior: 'deny', message: 'Cancelled.' });
+            onApprovalCancelled?.(requestId);
+          };
+          if (signal?.aborted) {
+            resolve({ behavior: 'deny', message: 'Cancelled.' });
+            return;
+          }
+          pendingApprovals.set(requestId, { resolve, toolName, detach: () => signal?.removeEventListener('abort', cancel) });
+          signal?.addEventListener('abort', cancel, { once: true });
           const title = opts.title || (safetyCheck ? `Safety check: ${opts.decisionReason}` : undefined);
-          if (!onApprovalRequest) {
+          const refuse = (message) => {
             pendingApprovals.delete(requestId);
-            resolve({ behavior: 'deny', message: 'Approval handler unavailable' });
+            signal?.removeEventListener('abort', cancel);
+            resolve({ behavior: 'deny', message });
+          };
+          if (!onApprovalRequest) {
+            refuse('Approval handler unavailable');
             return;
           }
           try {
-            onApprovalRequest({ requestId, toolName, input, title, displayName: opts.displayName });
+            onApprovalRequest({ requestId, toolName, input, title, displayName: opts.displayName, ...(safetyCheck ? { safetyCheck: true } : {}) });
           } catch {
-            pendingApprovals.delete(requestId);
-            resolve({ behavior: 'deny', message: 'Approval request failed' });
+            refuse('Approval request failed');
           }
         });
       },
@@ -304,104 +453,10 @@ export function startSession({ cwd, additionalDirectories, resume, model, effort
         onMcpAuthRequest?.({ serverName: request.serverName, url: request.url, message: request.message });
         return { action: 'accept' };
       },
-      // Keep the guard in Cockpit's SDK callback rather than user-managed
-      // Claude settings. Read the server-wide value on every Bash call so a
-      // settings change takes effect immediately, not on restart.
-      hooks: {
-        PostToolBatch: [{ hooks: [safetyRecheck.postToolBatch] }],
-        PreToolUse: [
-          { hooks: [safetyRecheck.preToolUse] },
-          {
-            matcher: 'Bash|PowerShell',
-            hooks: [
-              async (hookInput) => {
-                const command = hookInput.tool_input?.command;
-                const pull = await pullGuardDenial(command);
-                const denial = pull || await commandDenial(command, { background: hookInput.tool_input?.run_in_background });
-                if (!denial) return { continue: true };
-                const notice = blockedCommandMessage(command, denial);
-                if (!pull) delete notice.cockpit_popup; // routine blocks stay in the transcript
-                onMessage(notice);
-                return { continue: true, hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: denial } };
-              },
-            ],
-          },
-          {
-            matcher: 'Bash|PowerShell',
-            hooks: [
-              async (hookInput) => {
-                const command = hookInput.tool_input?.command;
-                const rootDenial = await rootFolderGuard(command, hookInput.cwd || cwd);
-                if (rootDenial) return { continue: true, hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: rootDenial } };
-                const confirmation = await commandConfirmation(command, hookInput.cwd || cwd, { background: hookInput.tool_input?.run_in_background });
-                if (confirmation) {
-                  const { denial: refusal, ...prompt } = confirmation;
-                  const requestId = randomUUID();
-                  const allowPush = await new Promise((resolve) => {
-                    if (!onApprovalRequest) {
-                      resolve(false);
-                      return;
-                    }
-                    pendingGitPushApprovals.set(requestId, resolve);
-                    try {
-                      onApprovalRequest({
-                        requestId,
-                        approvalKind: 'git-push',
-                        ...prompt,
-                        input: { command, cwd },
-                      });
-                    } catch {
-                      pendingGitPushApprovals.delete(requestId);
-                      resolve(false);
-                    }
-                  });
-                  if (!allowPush) {
-                    return {
-                      continue: true,
-                      hookSpecificOutput: {
-                        hookEventName: 'PreToolUse',
-                        permissionDecision: 'deny',
-                        permissionDecisionReason: refusal,
-                      },
-                    };
-                  }
-                }
-
-                const guard = await readGitGuardSettingsImpl(cwd).catch(() => ({ mode: 'all', validateCommitMessage: false }));
-                const tripsAttributionGuard = commandTripsGuard(command, guard.mode);
-                const commitValidation = guard.mode !== 'off' && guard.validateCommitMessage
-                  ? await validateCommitCommandImpl(command, cwd).catch((err) => ({
-                    checked: true,
-                    valid: false,
-                    reason: `could not validate the commit message: ${err.message || err}`,
-                  }))
-                  : { checked: false, valid: true };
-                if (!tripsAttributionGuard && (!commitValidation.checked || commitValidation.valid)) return { continue: true };
-                if (!commitValidation.valid) {
-                  return {
-                    continue: true,
-                    hookSpecificOutput: {
-                      hookEventName: 'PreToolUse',
-                      permissionDecision: 'deny',
-                      permissionDecisionReason: `Blocked by Cockpit's git commit guard: ${commitValidation.reason}. Follow the scoped format and retry.`,
-                    },
-                  };
-                }
-                return {
-                  continue: true,
-                  hookSpecificOutput: {
-                    hookEventName: 'PreToolUse',
-                    permissionDecision: 'deny',
-                    permissionDecisionReason: guard.mode === 'all'
-                      ? 'Blocked by Cockpit\'s git commit guard: this command contains AI attribution text. Retry without the attribution.'
-                      : 'Blocked by Cockpit\'s git commit guard: this commit or PR includes AI attribution text. Retry without the attribution.',
-                  },
-                };
-              },
-            ],
-          },
-        ],
-      },
+      hooks: mergeHooks(cockpitHooks, sdkOptions?.hooks),
+      ...passthrough,
+      additionalDirectories: additionalDirs.length ? additionalDirs : additionalDirectories,
+      ...(disallowedTools.length ? { disallowedTools } : {}),
     },
   });
 
@@ -686,6 +741,7 @@ export function startSession({ cwd, additionalDirectories, resume, model, effort
     const entry = pendingApprovals.get(requestId);
     if (!entry) return false;
     pendingApprovals.delete(requestId);
+    entry.detach?.();
     const scope = decision?.alwaysAllow === true ? 'session' : decision?.alwaysAllow;
     if ((scope === 'session' || scope === 'project') && decision.behavior === 'allow') {
       alwaysAllowTools.add(entry.toolName);

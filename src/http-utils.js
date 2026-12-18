@@ -11,7 +11,12 @@
 // `maxPayload` at the same limit instead of leaving ws unbounded.
 export const MAX_BODY_BYTES = 1024 * 1024;
 
-export class BodyTooLargeError extends Error {}
+export class BodyTooLargeError extends Error {
+  constructor(message) {
+    super(message);
+    this.code = 'ERR_BODY_TOO_LARGE';
+  }
+}
 
 export class InvalidJsonError extends Error {
   constructor(message = 'invalid JSON body', { parseError = false } = {}) {
@@ -45,7 +50,9 @@ export function readJsonBody(req, maxBytes = MAX_BODY_BYTES) {
         // Let the stream drain without buffering and without destroying the
         // socket synchronously, so server.js can still write the 413 reply.
         if (typeof req.resume === 'function') req.resume();
-        reject(new BodyTooLargeError('request body exceeds 1MB limit'));
+        reject(new BodyTooLargeError(maxBytes === MAX_BODY_BYTES
+          ? 'request body exceeds 1MB limit'
+          : `request body too large (max ${maxBytes} bytes)`));
         return;
       }
       chunks.push(buf);

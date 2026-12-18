@@ -8,6 +8,7 @@ import { acpUpdateToMessages, turnResultMessage, pickPermissionOption, grokPermi
 import { createGrokExtensions } from './grok-extensions.js';
 import { evaluateGitGuardCommand, guardDeniedMessage, shellCommandFromToolInput } from './git-commit-guard.js';
 import { createResultEpochTracker } from './result-epoch.js';
+import { getChildTracker } from './child-tracker.js';
 import { rootFolderGuard } from './root-folder-guard.js';
 import { commandDenial, commandConfirmation } from './command-rules.js';
 import { pullGuardDenial, blockedCommandMessage } from './git-pull-guard.js';
@@ -137,6 +138,19 @@ export function startGrokSession({
   let pendingTurns = 0;
   let closed = false;
   let connection = null;
+  const tracker = getChildTracker();
+  let trackedPid = null;
+  // Idempotent: the agent dying on its own and an explicit close() both land
+  // here, in either order. Whichever is first drops the pid, so the second
+  // cannot decrement a ref count a second time - and an agent that exits by
+  // itself no longer leaves a stale entry in runtime.json for the rest of the
+  // cockpit's life.
+  function releaseTracked() {
+    if (trackedPid == null) return;
+    const pid = trackedPid;
+    trackedPid = null;
+    tracker.release({ pid }).catch(() => {});
+  }
   const pendingApprovals = new Map();
   let approvalSeq = 0;
   let promptTail = Promise.resolve();
@@ -199,6 +213,13 @@ export function startGrokSession({
   (async () => {
     try {
       connection = connectImpl({ cwd, model, effort: currentEffort });
+      // grok-acp.js's killGrokProcess only runs on an explicit close, so a
+      // Ctrl-C or crash used to leave the paid agent running. Recording the pid
+      // here is what lets shutdown() and the next start's orphan reaper find it.
+      trackedPid = connection.proc?.pid ?? null;
+      // Not awaited, and retain() itself never blocks on the start-time probe -
+      // see child-tracker.js. Session start must not wait on PowerShell.
+      if (trackedPid != null) tracker.retain({ pid: trackedPid, provider: 'grok', command: connection.command }).catch(() => {});
       const { client, proc } = connection;
 
       function fail(err) {
@@ -217,9 +238,13 @@ export function startGrokSession({
       }
 
       proc?.on('exit', (code) => {
+        // fail() sets closed, which makes the later close() early-return - so
+        // without releasing here the entry outlived the process it describes.
+        releaseTracked();
         fail(new Error(`grok agent exited ${code}${connection.getStderr?.() ? `: ${connection.getStderr()}` : ''}`));
       });
       proc?.on('error', (err) => {
+        releaseTracked();
         fail(err);
       });
 
@@ -529,6 +554,7 @@ export function startGrokSession({
     } catch {
       // already dead
     }
+    releaseTracked();
     onStateChange('closed');
   }
 
@@ -658,6 +684,8 @@ export function startGrokSession({
     pushInput,
     close,
     interrupt,
+    // See codex-session.js's own trackedPid comment.
+    get trackedPid() { return trackedPid; },
     forceIdle,
     listQueue,
     removeQueued: () => false,

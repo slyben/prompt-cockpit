@@ -98,6 +98,13 @@ function createEl(tag = 'div') {
         }
       }
     },
+    // detail-pane.js puts its Companion host after the body; a parentless node ignores it, as in the DOM.
+    after(...nodes) {
+      const parent = this.parentNode;
+      if (!parent) return;
+      parent.children.splice(parent.children.indexOf(this) + 1, 0, ...nodes);
+      for (const n of nodes) n.parentNode = parent;
+    },
     replaceChildren(...nodes) {
       this.children = [];
       this.append(...nodes);

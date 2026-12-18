@@ -24,6 +24,7 @@ function setup(fetch) {
   const context = vm.createContext({
     fetch, encodeURIComponent, URLSearchParams, startModelSelect: select, startEffortSelect: effort,
     startClaudeEffortSelect: selectStub(),
+    startEffortLabel: { textContent: '' },
     selectedProvider: () => provider,
     selectedSubscription: () => undefined,
     launchConfig: (id) => ({ dynamicModels: id === 'codex', efforts: ['none', 'low', 'high'] }),

@@ -105,6 +105,11 @@ export function startCodexSession({
   cockpitMcp,
   manager = getCodexAppServerManager(),
 }) {
+  // Read-only here. The app-server's pid is retained with child-tracker by
+  // codex-app-server.js itself, for the whole life of that shared process -
+  // ref-counting it per session made the last session's close() un-track a
+  // process that was still running (and still billing).
+  const trackedPid = manager.pid?.() ?? null;
   let threadId = resume || null;
   let currentMode = permissionMode || 'default';
   let currentModel = model || null;
@@ -923,6 +928,10 @@ export function startCodexSession({
     pushInput,
     close,
     interrupt,
+    // Read by the auto-pilot supervisor to attach a pilotId to this
+    // session's underlying process; absent on Claude handles, whose
+    // transport the SDK owns.
+    trackedPid,
     forceIdle: () => {
       drainQueued();
       resultEpoch.forceIdle();

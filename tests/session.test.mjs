@@ -697,6 +697,61 @@ test('an elicitation_complete system message clears the matching pending auth an
   assert.deepEqual(mcpAuthResolved, ['github']);
 });
 
+const BASELINE_OPTION_KEYS = ['additionalDirectories', 'allowDangerouslySkipPermissions', 'canUseTool', 'cwd', 'effort', 'enableFileCheckpointing', 'env', 'hooks', 'model', 'onElicitation', 'permissionMode', 'resume', 'systemPrompt'];
+
+test('sdkOptions passes whitelisted keys through to query options', () => {
+  const { getOptions } = startFakeSession({
+    sdkOptions: { additionalDirectories: ['/x', '/y'], maxTurns: 40, disallowedTools: ['Write'], settingSources: ['project'], strictMcpConfig: true, bogus: 1 },
+  });
+  assert.deepEqual(getOptions().additionalDirectories, ['/x', '/y']);
+  assert.equal(getOptions().maxTurns, 40);
+  assert.deepEqual(getOptions().disallowedTools, ['Write']);
+  assert.deepEqual(getOptions().settingSources, ['project']);
+  assert.equal(getOptions().strictMcpConfig, true);
+  assert.equal('bogus' in getOptions(), false);
+});
+
+test('sdkOptions.appendSystemPrompt is appended after the cockpit append', () => {
+  const { getOptions } = startFakeSession({ sdkOptions: { appendSystemPrompt: 'ROLE: planner' } });
+  assert.ok(getOptions().systemPrompt.append.endsWith('\n\nROLE: planner'));
+  assert.equal(getOptions().systemPrompt.preset, 'claude_code');
+});
+
+test('no sdkOptions leaves the query option keys exactly as before', () => {
+  const { getOptions } = startFakeSession();
+  assert.deepEqual(Object.keys(getOptions()).sort(), BASELINE_OPTION_KEYS);
+});
+
+test('sdkOptions.hooks adds events after the cockpit hooks without replacing the git guard', () => {
+  const preCompact = async () => ({ continue: true });
+  const extraBash = async () => ({ continue: true });
+  const { getOptions } = startFakeSession({ sdkOptions: { hooks: { PreCompact: [{ hooks: [preCompact] }], PreToolUse: [{ matcher: 'Bash', hooks: [extraBash] }] } } });
+  const { hooks } = getOptions();
+  const own = startFakeSession().getOptions().hooks;
+  assert.equal(hooks.PreCompact[0].hooks[0], preCompact);
+  assert.equal(hooks.PreToolUse.length, own.PreToolUse.length + 1);
+  assert.deepEqual(hooks.PreToolUse.slice(0, -1).map((entry) => entry.matcher), own.PreToolUse.map((entry) => entry.matcher), 'cockpit hooks stay first');
+  assert.equal(hooks.PreToolUse.at(-1).hooks[0], extraBash);
+  assert.equal(hooks.PostToolBatch.length, own.PostToolBatch.length);
+  assert.equal('interceptEveryPermission' in getOptions(), false);
+});
+
+test('sdkOptions.interceptEveryPermission routes an auto-mode tool call to onApprovalRequest', () => {
+  const approvalRequests = [];
+  const { getOptions } = startFakeSession({ permissionMode: 'auto', sdkOptions: { interceptEveryPermission: true }, onApprovalRequest: (r) => approvalRequests.push(r) });
+  getOptions().canUseTool('Bash', { command: 'curl x' }, {}); // never resolved here - do not await
+  assert.equal(approvalRequests.length, 1);
+  assert.equal(approvalRequests[0].toolName, 'Bash');
+});
+
+// Regression guard: passes before and after this task.
+test('no sdkOptions keeps the cockpit hooks and auto-allow exactly as before', async () => {
+  const { getOptions } = startFakeSession({ permissionMode: 'auto' });
+  assert.deepEqual(Object.keys(getOptions().hooks), ['PostToolBatch', 'PreToolUse']);
+  assert.deepEqual(getOptions().hooks.PreToolUse.map((entry) => entry.matcher), [undefined, 'Bash|PowerShell', 'Bash|PowerShell']);
+  assert.deepEqual(await getOptions().canUseTool('Bash', { command: 'ls' }, {}), { behavior: 'allow', updatedInput: { command: 'ls' } });
+});
+
 test('hideBuiltinPeerTools disallows the CLI ListAgents/SendMessage; off leaves them alone; peers add the cockpit MCP server', () => {
   const off = startFakeSession().getOptions();
   assert.equal(off.disallowedTools, undefined);
@@ -708,6 +763,19 @@ test('hideBuiltinPeerTools disallows the CLI ListAgents/SendMessage; off leaves 
   }).getOptions();
   assert.deepEqual(on.disallowedTools, ['ListAgents', 'SendMessage']);
   assert.deepEqual(Object.keys(on.mcpServers), ['cockpit']);
+});
+
+test('sdkOptions.noPeers leaves out the cockpit MCP server, and worker disallowedTools add to the hidden peer tools', () => {
+  const peers = { listPeers: () => [], ask: async () => ({ ok: true, text: '' }) };
+  const worker = startFakeSession({ peers, hideBuiltinPeerTools: true, sdkOptions: { noPeers: true, disallowedTools: ['mcp__*'] } }).getOptions();
+  assert.equal(worker.mcpServers, undefined);
+  assert.deepEqual(worker.disallowedTools, ['ListAgents', 'SendMessage', 'mcp__*']);
+  assert.equal('noPeers' in worker, false);
+});
+
+test('additionalDirectories from the server and from sdkOptions add up', () => {
+  const opts = startFakeSession({ additionalDirectories: ['/a'], sdkOptions: { additionalDirectories: ['/b'] } }).getOptions();
+  assert.deepEqual(opts.additionalDirectories, ['/a', '/b']);
 });
 
 // A fake handle that records mode switches, plus the hook callbacks the CLI
@@ -745,6 +813,7 @@ test('a safety-check ask reaches the operator even in bypassPermissions', async 
   getOptions().canUseTool('Bash', RM, { decisionReasonType: 'safetyCheck', decisionReason: 'Dangerous rm', toolUseID: 't1' });
   assert.equal(approvals.length, 1);
   assert.match(approvals[0].title, /Dangerous rm/);
+  assert.equal(approvals[0].safetyCheck, true);
 });
 
 test('an auto-mode safety refusal is re-issued and then asked, untimed, with auto restored', async () => {

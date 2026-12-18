@@ -1,3 +1,5 @@
+import { renderQuestionStepper, createStepperState } from './question-stepper.js';
+
 // Approval UI for plain tool calls, Git pushes, ExitPlanMode review, and
 // AskUserQuestion. Owns all queue/pending-request state; nothing outside
 // this module should read it directly.
@@ -27,6 +29,7 @@ export function initApprovalPanel({
   tabChrome,
   postDecision, // async ({ requestId, decision, updatedInput, alwaysAllow, message }) => void
   sendFollowUpInput, // (text) => void - plan review's "append more before approving"
+  isLiveWorker = () => false, // a live superagent worker's AskUserQuestion gets the stepper
 }) {
   let pendingApprovalRequestId = null;
   let pendingApprovalToolName = null; // gates planReviewControls/rejectBtn's label - only ExitPlanMode gets the plan-review treatment
@@ -35,6 +38,27 @@ export function initApprovalPanel({
   let questionSkipBtn = null;
   let bannerErrorEl = null;
   const approvalQueue = [];
+  const drafts = new Map(); // requestId -> stepper state, survives a re-render of the same request
+  let stepper = null;
+
+  function clearBanner() {
+    if (stepper) {
+      stepper.destroy();
+      stepper = null;
+    }
+    approvalBanner.hidden = true;
+    if (gitPushModal?.open) gitPushModal.close();
+    questionForm.hidden = true;
+    questionForm.innerHTML = '';
+    questionForm.onsubmit = null;
+    questionSubmitBtn = null;
+    questionSkipBtn = null;
+    alwaysAllowScope.value = '';
+    planReviewControls.hidden = true;
+    pendingApprovalRequestId = null;
+    pendingApprovalToolName = null;
+    pendingApprovalKind = null;
+  }
 
   function ensureBannerErrorEl() {
     if (bannerErrorEl) return bannerErrorEl;
@@ -117,12 +141,17 @@ export function initApprovalPanel({
 
     if (request.toolName === 'AskUserQuestion' && Array.isArray(request.input?.questions)) {
       approvalPlain.hidden = true;
-      renderQuestionForm(request);
+      if (isLiveWorker()) renderLiveStepper(request);
+      else renderQuestionForm(request);
       questionForm.hidden = false;
       approvalBanner.hidden = false;
       tabChrome.setNeedsAttention(true);
       updateApprovalQueueCount();
       return;
+    }
+    if (stepper) {
+      stepper.destroy();
+      stepper = null;
     }
     questionForm.hidden = true;
     questionForm.innerHTML = '';
@@ -159,12 +188,33 @@ export function initApprovalPanel({
     updateApprovalQueueCount();
   }
 
+  // A live superagent worker's AskUserQuestion: one question at a time
+  // (question-stepper.js), with its draft kept per request across re-renders.
+  function renderLiveStepper(request) {
+    if (stepper) stepper.destroy();
+    questionForm.innerHTML = '';
+    questionForm.onsubmit = (event) => event.preventDefault();
+    const questions = request.input.questions || [];
+    const requestId = request.requestId;
+    stepper = renderQuestionStepper(questionForm, {
+      questions,
+      state: drafts.get(requestId) ?? createStepperState(questions),
+      onChange: (state) => drafts.set(requestId, state),
+      onSubmit: (answers) => sendDecision('allow', { questions, answers }),
+      onSkip: () => sendDecision('deny'),
+    });
+  }
+
   // Builds the AskUserQuestion form: one block per question (pill options,
   // single/multi-select per `q.multiSelect`, plus a free-text "Other"
   // fallback), and one Submit for the whole set. Default keys answers by
   // question text; `question-ids` keys them by question id and wraps each
   // value in an `answers` array.
   function renderQuestionForm(request) {
+    if (stepper) {
+      stepper.destroy();
+      stepper = null;
+    }
     questionForm.innerHTML = '';
     const questions = request.input.questions || [];
     const keyedById = request.answerFormat === 'question-ids';
@@ -314,7 +364,12 @@ export function initApprovalPanel({
     return JSON.stringify(input, null, 2);
   }
 
+  // The request is gone (answered here, answered elsewhere, or cancelled):
+  // drop it from the queue and, if it was the one on screen, clear the banner
+  // and show the next. A no-op for an id already removed by a frame that
+  // arrived before sendDecision's own await resolved.
   function remove(requestId) {
+    drafts.delete(requestId);
     const index = approvalQueue.findIndex((request) => String(request.requestId) === String(requestId));
     if (index < 0) return;
     const wasCurrent = String(pendingApprovalRequestId) === String(requestId);
@@ -325,17 +380,7 @@ export function initApprovalPanel({
       return;
     }
     clearErrors();
-    approvalBanner.hidden = true;
-    if (pendingApprovalKind === 'git-push' && gitPushModal?.open) gitPushModal.close();
-    questionForm.hidden = true;
-    questionForm.innerHTML = '';
-    questionSubmitBtn = null;
-    questionSkipBtn = null;
-    alwaysAllowScope.value = '';
-    planReviewControls.hidden = true;
-    pendingApprovalRequestId = null;
-    pendingApprovalToolName = null;
-    pendingApprovalKind = null;
+    clearBanner();
     if (approvalQueue.length) renderBanner(approvalQueue[0]);
     else updateApprovalQueueCount();
   }
@@ -380,17 +425,10 @@ export function initApprovalPanel({
   // still occupy queue[0].
   function reset() {
     approvalQueue.length = 0;
+    drafts.clear();
     tabChrome.setPendingApproval(false);
-    pendingApprovalRequestId = null;
-    pendingApprovalToolName = null;
-    pendingApprovalKind = null;
     clearErrors();
-    approvalBanner.hidden = true;
-    if (gitPushModal?.open) gitPushModal.close();
-    questionForm.hidden = true;
-    questionForm.innerHTML = '';
-    questionSubmitBtn = null;
-    questionSkipBtn = null;
+    clearBanner();
     updateApprovalQueueCount();
   }
 

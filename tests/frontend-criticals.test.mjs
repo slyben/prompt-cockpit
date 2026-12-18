@@ -184,7 +184,8 @@ const { segmentsToLines, countLines } = await import('../public/changes-model.js
 const { getToolCallRecord } = await import('../public/tool-call-store.js');
 const { initApprovalPanel } = await import('../public/approval-panel.js');
 
-const appSource = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+// Line endings normalised: app.js has been both CRLF and LF, and the slice markers below must not depend on it.
+const appSource = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
 // 1. stats-panel.js: XSS escaping of usage.unpriced
 test('stats-panel escapes usage.unpriced inside title attribute', () => {
@@ -205,7 +206,7 @@ test('stats-panel escapes usage.unpriced inside title attribute', () => {
 // 2. app.js: ws.onmessage JSON.parse & object guards
 test('app.js ws.onmessage ignores malformed JSON, non-objects, and invalid sdk:message payloads', () => {
   const start = appSource.indexOf('  ws.onmessage = (event) => {');
-  const end = appSource.indexOf('  };\r\n}', start);
+  const end = appSource.indexOf('  };\n}', start);
   assert.ok(start !== -1 && end !== -1, 'Expected ws.onmessage slice in app.js');
   const snippet = appSource.slice(start, end + '  };'.length);
 
@@ -276,9 +277,11 @@ test('app.js Shift+Tab only cycles mode outside dialogs and other interactive co
   const context = vm.createContext({
     sessionId: 'sess-1',
     document: {
+      body: { classList: { contains: () => false } },
       addEventListener: (type, fn) => { listeners[type] = fn; },
       querySelector: (sel) => (sel === 'dialog[open]' ? openDialog : null),
     },
+    isSupervisedWorker: () => false,
     cycleMode: () => { cycles += 1; },
     isSuggestionPickerOpen: () => false,
     stopBtn: { hidden: true },
@@ -916,7 +919,7 @@ test('app.js async guards prevent double-submit, silent errors, and stale sessio
   assert.match(modeNotices[0], /network error/);
 
   // onRewindClick session-switch & error guard
-  const rewindSnippet = sliceApp('async function onRewindClick(turnIndex)', '// Coarse "how long ago"');
+  const rewindSnippet = sliceApp('async function onRewindClick(turnIndex)', 'function targetValue(providerId, accountId)');
   let rewindConnects = 0;
   let resolveRewind;
   const rewindCtx = vm.createContext({
@@ -960,7 +963,7 @@ test('app.js async guards prevent double-submit, silent errors, and stale sessio
   assert.deepEqual(cmdCtx.availableAgents, [{ name: 'keep-agent' }]);
 
   // rejoinActiveSession aborts if startSession ran before /api/sessions/:id resolved
-  const rejoinSnippet = sliceApp('async function rejoinActiveSession()', 'rejoinActiveSession().then');
+  const rejoinSnippet = sliceApp('async function rejoinActiveSession()', 'adoptAttachedSession().then');
   let resolveRejoin;
   let rejoinConnected = 0;
   let clearedActive = 0;
@@ -1006,6 +1009,8 @@ test('app.js returnToLauncher clears stale session UI and re-hides session setti
     lastSeq: 5,
     streamEl: { id: 'stream' },
     terminalPanel: { setSession() {} },
+    setWatchOnly() {},
+    setLiveWorker() {},
     clearActiveSession() {},
     sessionRenameModal: { close() {} },
     sessionSshMarked: true,
@@ -1297,10 +1302,12 @@ test('app.js Escape dismisses non-dialog overlays instead of interrupting runnin
   const context = vm.createContext({
     sessionId: 'sess-1',
     document: {
+      body: { classList: { contains: () => false } },
       addEventListener: (type, fn) => { listeners[type] = fn; },
       querySelector: () => null,
       getElementById: (id) => (id === 'chainMenu' ? chainMenu : null),
     },
+    isSupervisedWorker: () => false,
     cycleMode: () => {},
     isSuggestionPickerOpen: () => pickerOpen,
     sessionListPane: {
@@ -1416,7 +1423,7 @@ test('index.html includes WAI-ARIA attributes for tablists, resize separators, a
 
   // Every role="tablist" has an aria-label
   const tablists = [...html.matchAll(/<div[^>]*role="tablist"[^>]*>/g)].map((m) => m[0]);
-  assert.equal(tablists.length, 3);
+  assert.equal(tablists.length, 4);
   for (const tl of tablists) assert.match(tl, /aria-label="/);
 
   // Every role="tab" has aria-controls pointing to an existing element id
@@ -1439,10 +1446,11 @@ test('index.html includes WAI-ARIA attributes for tablists, resize separators, a
     assert.ok(ids.has(lbl[1]), `aria-labelledby target #${lbl[1]} missing in index.html`);
   }
 
-  // All 3 resize handles have role="separator", aria-orientation, and aria-label
+  // All 4 resize handles have role="separator", aria-orientation, and aria-label
   for (const [id, orient] of [
     ['detailPaneResizeHandle', 'vertical'],
     ['sessionListResizeHandle', 'vertical'],
+    ['autopilotResizeHandle', 'vertical'],
     ['composeResizeHandle', 'horizontal'],
   ]) {
     const re = new RegExp(`<div[^>]*id="${id}"[^>]*>`);

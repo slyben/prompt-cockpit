@@ -6,6 +6,13 @@ import path from 'node:path';
 import { startCodexSession } from '../src/codex-session.js';
 import { resolveCodexRewindTurn } from '../src/codex-rewind.js';
 
+// Every test below passes its own fake `manager`, so codex-session.js's
+// `manager = getCodexAppServerManager()` default (which falls back to
+// getChildTracker()'s real singleton) is never actually reached today - this
+// guards it anyway, same reasoning as tests/grok-session.test.mjs and
+// tests/codex-app-server.test.mjs.
+process.env.COCKPIT_RUNTIME_FILE = path.join(await mkdtemp(path.join(os.tmpdir(), 'cockpit-codex-session-runtime-')), 'runtime.json');
+
 function createManager({ deferTurnStart = false, turnStartId = 'turn-1' } = {}) {
   const calls = [];
   const notificationHandlers = new Set();

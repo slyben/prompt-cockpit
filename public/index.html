@@ -18,16 +18,20 @@
 <link rel="stylesheet" href="/style-panels.css" />
 <link rel="stylesheet" href="/style-compose.css" />
 <link rel="stylesheet" href="/style-overlays.css" />
+<link rel="stylesheet" href="/style-autopilot.css" />
+<link rel="stylesheet" href="/style-superagent.css" />
 </head>
 <body data-screen="launcher">
   <header class="app-header">
-    <h1 id="appTitle" aria-label="Prompt Cockpit" title="Prompt Cockpit">
-      <svg class="app-logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 36" fill="none" aria-hidden="true" focusable="false">
-        <path class="app-logo-canopy" d="M8 27 11.5 14.5C13.2 8.8 17.6 5 24 5s10.8 3.8 12.5 9.5L40 27"/>
-        <path class="app-logo-prompt" d="m17 15 5 5-5 5m10 0h5"/>
-        <path class="app-logo-horizon" d="M5 30h38"/>
-        <path class="app-logo-panels" d="M9 34h8m14 0h8"/>
-      </svg>
+    <h1 id="appTitle" title="Prompt Cockpit">
+      <a href="/?home=1" id="appTitleLink" aria-label="Prompt Cockpit">
+        <svg class="app-logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 36" fill="none" aria-hidden="true" focusable="false">
+          <path class="app-logo-canopy" d="M8 27 11.5 14.5C13.2 8.8 17.6 5 24 5s10.8 3.8 12.5 9.5L40 27"/>
+          <path class="app-logo-prompt" d="m17 15 5 5-5 5m10 0h5"/>
+          <path class="app-logo-horizon" d="M5 30h38"/>
+          <path class="app-logo-panels" d="M9 34h8m14 0h8"/>
+        </svg>
+      </a>
     </h1>
     <button type="button" id="sessionLabel" class="session-chrome"></button>
     <span id="sessionLabelError" class="mcp-error" hidden></span>
@@ -41,6 +45,9 @@
     <button type="button" id="diffBtn" class="btn session-chrome" title="View uncommitted changes in the workspace">Diff</button>
     <button type="button" id="sessionCountBtn" class="btn" title="All sessions on this server">… sessions</button>
     <button type="button" id="newSessionTabBtn" class="btn" title="Open a new tab to start another session">+ New tab</button>
+    <button type="button" id="autopilotBtn" class="btn" title="Auto-pilot: scheduled unattended sessions">🛫 Auto-pilot</button>
+    <button type="button" id="superagentBtn" class="btn" title="Open the Superagent view in its own tab"><img src="/superagent-favicon.svg" alt="" class="superagent-btn-icon">Superagent</button>
+    <button type="button" id="notificationsBtn" class="btn" title="Notifications" hidden>🔔</button>
     <button type="button" id="planUsageBtn" class="btn" aria-haspopup="dialog" aria-controls="settingsModal">Plan usage</button>
     <button type="button" id="settingsBtn" class="btn" title="Settings" aria-label="Settings">⚙</button>
   </header>
@@ -50,44 +57,58 @@
     <input id="operatorTokenInput" type="password" autocomplete="off" spellcheck="false" />
     <button type="submit" id="operatorTokenSave" class="btn btn-primary">Save</button>
   </form>
+  <div id="watchOnlyBanner" class="session-chrome" hidden>Superagent worker — watch only</div>
+  <div id="liveWorkerBanner" class="session-chrome" hidden>Live Superagent session: hand over from the Superagent tab</div>
+  <!-- Shown only in the Superagent tab (body.view-superagent, set by entry.js); superagent-view.js builds its panes. -->
+  <main id="superagentView"></main>
 
   <div id="launcher" class="launcher-chrome">
-    <form id="launcherForm">
-      <label class="visually-hidden" for="startTargetSelect">Agent and account</label>
-      <select id="startTargetSelect" title="Which coding agent and account to use for this session">
-        <option value="claude:">Claude</option>
-      </select>
+    <form id="launcherForm" class="start-panel">
       <span id="startSubscriptionError" class="subscription-error" role="alert" hidden></span>
-      <h2>Start a session</h2>
+      <label class="start-label" for="cwdInput">Project folder</label>
       <div class="cwd-row">
-        <label class="visually-hidden" for="cwdInput">Project folder</label>
         <input id="cwdInput" type="text" placeholder="/path/to/project" />
         <label class="visually-hidden" for="recentFoldersSelect">Recent folders</label>
         <select id="recentFoldersSelect" title="Pre-fill from a recently used folder">
-          <option value="">…</option>
+          <option value="">🕘</option>
         </select>
         <button type="button" id="browseBtn" class="btn" title="Browse for a project folder">Browse</button>
+        <button type="submit" id="startBtn" class="btn btn-primary" title="Start a new session">Start →</button>
       </div>
       <div class="start-row">
-        <label class="visually-hidden" for="startNameInput">Session name</label>
-        <input id="startNameInput" type="text" placeholder="Name (e.g. Claude)" title="Lets another session /ask this one by name" />
-        <label class="visually-hidden" for="startModelSelect">Model</label>
-        <select id="startModelSelect">
-          <option value="">Default model</option>
-          <option value="sonnet">Sonnet</option>
-          <option value="opus">Opus</option>
-          <option value="haiku">Haiku</option>
+        <div id="startProviderToggle" class="provider-toggle" role="radiogroup" aria-label="Agent and account" hidden></div>
+        <label class="visually-hidden" for="startTargetSelect">Agent and account</label>
+        <select id="startTargetSelect" title="Which coding agent and account to use for this session">
+          <option value="claude:">Claude</option>
         </select>
-        <label class="visually-hidden" for="startClaudeEffortSelect">Claude reasoning effort</label>
-        <select id="startClaudeEffortSelect" title="Claude's reasoning effort for this session" hidden></select>
-        <label class="visually-hidden" for="startEffortSelect">Reasoning effort</label>
-        <select id="startEffortSelect" title="Reasoning effort for this session"></select>
-        <button type="submit" id="startBtn" class="btn btn-primary" title="Start a new session">Start</button>
+        <label class="start-setting">Model
+          <select id="startModelSelect"><option value="">Default model</option></select>
+        </label>
+        <label class="start-setting">Effort
+          <select id="startClaudeEffortSelect" title="Claude's reasoning effort for this session" hidden></select>
+        </label>
+        <label class="start-setting"><span id="startEffortLabel">Thinking budget</span>
+          <select id="startEffortSelect" hidden></select>
+        </label>
       </div>
+      <details class="start-options">
+        <summary>Session name<span id="startNameSummary"></span></summary>
+        <label class="visually-hidden" for="startNameInput">Session name</label>
+        <input id="startNameInput" type="text" placeholder="Session name (optional)" title="Lets another session /ask this one by name" />
+      </details>
     </form>
 
-    <h2>Click to resume</h2>
+    <section id="runningNow" hidden>
+      <h2>Open sessions</h2>
+      <ul id="runningNowList"></ul>
+    </section>
+
+    <div class="home-history-heading">
+      <h2>Session history</h2>
+      <input type="search" id="homeHistorySearch" aria-label="Search session history" aria-controls="resumeList" placeholder="Search history…" />
+    </div>
     <ul id="resumeList"></ul>
+    <p id="homeSearchStatus" role="status"></p>
   </div>
 
   <div id="loadHistoryBar" class="session-chrome" hidden>
@@ -114,6 +135,7 @@
         <button type="button" id="detailTabChanges" class="detail-tab" data-tab="changes" role="tab" aria-selected="false" aria-controls="detailPaneBody" title="Show files changed this session" hidden>Changes</button>
         <button type="button" id="detailTabTasks" class="detail-tab" data-tab="tasks" role="tab" aria-selected="false" aria-controls="detailPaneBody" title="Show the task list" hidden>Tasks</button>
         <button type="button" id="detailTabAgent" class="detail-tab" data-tab="agent" role="tab" aria-selected="false" aria-controls="detailPaneBody" title="Show the subagent's transcript" hidden>Agent</button>
+        <button type="button" id="detailTabCompanion" class="detail-tab" data-tab="companion" role="tab" aria-selected="false" aria-controls="detailPaneBody" title="Show the worker's visual companion" hidden>Companion</button>
       </div>
       <div id="detailPaneBody" class="detail-pane-body" role="tabpanel" aria-label="Detail view"></div>
       <section id="terminalPanel" aria-label="Terminal" hidden>
@@ -143,6 +165,27 @@
     </div>
     <div id="sessionListBody" class="detail-pane-body"></div>
   </div>
+  <!-- Fixed overlay, same reasoning as #sessionListPane above: the launcher's
+       display:none must not hide it, and `top` is measured from the header in
+       autopilot-panel.js rather than being a CSS constant, because the header
+       height changes when the rate-limit banner wraps it onto two lines. -->
+  <div id="autopilotPane" class="detail-pane">
+    <div id="autopilotResizeHandle" class="detail-pane-resize-handle" role="separator" aria-orientation="vertical" aria-label="Resize auto-pilot panel" title="Drag to resize"></div>
+    <div class="detail-pane-header">
+      <span class="detail-pane-header-label">Auto-pilot</span>
+      <span id="autopilotSpend" class="autopilot-spend" title="Total spend across every pilot today. The cap is a precondition only - it never kills a run already in flight."></span>
+      <button type="button" id="autopilotNewBtn" class="btn btn-primary" title="Create a new pilot">+ New pilot</button>
+      <button type="button" id="autopilotCloseBtn" class="btn" title="Close" aria-label="Close auto-pilot panel">✕</button>
+    </div>
+    <div class="detail-pane-tabs" role="tablist" id="autopilotTabs" aria-label="Auto-pilot views">
+      <button type="button" class="detail-tab active" data-autopilot-tab="pilots" role="tab" aria-selected="true" aria-controls="autopilotBody" title="Configured pilots">Pilots</button>
+      <button type="button" class="detail-tab" data-autopilot-tab="logs" role="tab" aria-selected="false" aria-controls="autopilotBody" title="Run history across every pilot">Logs</button>
+    </div>
+    <div id="autopilotBody" class="detail-pane-body"></div>
+  </div>
+  <!-- Small dropdown, not a pane: the bell holds ACTIONABLE entries only.
+       Run history lives in the auto-pilot pane's Logs tab. -->
+  <div id="notificationsPanel" role="menu" aria-labelledby="notificationsBtn" hidden></div>
   <div id="copyToast">Copied</div>
   <div id="noticeToast" role="status" aria-live="polite"></div>
   <div id="approvalBanner" class="session-chrome" role="alert" hidden>
@@ -231,7 +274,10 @@
     <ul id="modelSuggestions" class="dropdown-panel" role="listbox" aria-label="Models"></ul>
     <ul id="historySuggestions" class="dropdown-panel" role="listbox" aria-label="Prompt history"></ul>
     <label class="visually-hidden" for="composeInput">Message</label>
-    <textarea id="composeInput" placeholder="Message... (Enter to send, Shift+Enter for newline, @ for files, / for commands)"></textarea>
+    <div id="composeField">
+      <div id="composeBackdrop" aria-hidden="true"></div>
+      <textarea id="composeInput" placeholder="Message... (Enter to send, Shift+Enter for newline, @ for files, / for commands)"></textarea>
+    </div>
     <div id="composeSendGroup">
       <label class="visually-hidden" for="modeBtn">Permission mode</label>
       <select id="modeBtn" class="session-chrome" title="Pick a mode directly, or press Shift+Tab to cycle"></select>
@@ -291,6 +337,107 @@
       <footer>
         <button type="button" id="dirCancelBtn" class="btn" title="Cancel folder selection">Cancel</button>
         <button type="button" id="dirSelectBtn" class="btn btn-primary" title="Use this folder as the session's working directory">Select this folder</button>
+      </footer>
+    </div>
+  </dialog>
+
+  <dialog id="superagentNewJobModal" class="modal" aria-labelledby="superagentNewJobTitle">
+    <form class="modal-box" id="superagentNewJobForm">
+      <header class="modal-header"><strong id="superagentNewJobTitle">New job</strong></header>
+      <div class="modal-body sa-form" id="superagentNewJobBody"></div>
+      <footer>
+        <button type="button" id="superagentNewJobCancel" class="btn" title="Close; the draft is kept for next time">Cancel</button>
+        <button type="submit" id="superagentNewJobCreate" class="btn btn-primary" title="Create the job and start it">Create job</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog id="superagentSettingsModal" class="modal" aria-labelledby="superagentSettingsTitle">
+    <form class="modal-box" id="superagentSettingsForm">
+      <header class="modal-header"><strong id="superagentSettingsTitle">Superagent settings</strong></header>
+      <div class="modal-body sa-form">
+        <span class="sa-field-label">Workflows and prompts folders</span>
+        <div class="sa-note">Workflows go in <code>workflows/</code>, role prompts in <code>prompts/</code> and job templates in <code>templates/</code> inside each folder. The first folder wins when two folders have the same workflow or prompt. Project overrides in <code>&lt;project&gt;/.superpowers/superagent/</code> beat every folder listed here. Jobs already created keep the folders they started with.</div>
+        <div id="superagentSettingsBody" class="sa-folders"></div>
+        <div class="sa-folder-add">
+          <input type="text" id="superagentSettingsAddInput" placeholder="Add a folder: an absolute path or ~/…" autocomplete="off" aria-label="Folder to add">
+          <button type="submit" id="superagentSettingsAdd" class="btn" title="Add this folder below the others; it is created if missing">Add</button>
+          <button type="button" id="superagentSettingsBrowse" class="btn" title="Pick a folder and add it below the others">Browse</button>
+        </div>
+        <div id="superagentSettingsError" class="sa-error" hidden></div>
+      </div>
+      <footer>
+        <button type="button" id="superagentSettingsClose" class="btn" title="Close the settings">Close</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog id="superagentTemplateModal" class="modal" aria-labelledby="superagentTemplateTitle">
+    <form class="modal-box" id="superagentTemplateForm">
+      <header class="modal-header"><strong id="superagentTemplateTitle">New template</strong></header>
+      <div class="modal-body sa-form">
+        <label class="sa-field-label" for="superagentTemplateName">Name</label>
+        <input type="text" id="superagentTemplateName" maxlength="100" required autocomplete="off">
+        <label class="sa-field-label" for="superagentTemplateIdea">Idea</label>
+        <textarea id="superagentTemplateIdea" rows="6" required></textarea>
+        <label class="sa-field-label" for="superagentTemplateJobTitle">Title</label>
+        <input type="text" id="superagentTemplateJobTitle" maxlength="200" autocomplete="off">
+        <label class="sa-field-label" for="superagentTemplateWorkflow">Workflow</label>
+        <select id="superagentTemplateWorkflow"></select>
+        <label class="sa-field-label" for="superagentTemplateMode">Mode</label>
+        <select id="superagentTemplateMode">
+          <option value="">(not set)</option>
+          <option value="automatic">Automatic</option>
+          <option value="semi-automatic">Semi-Automatic</option>
+          <option value="guided">Guided</option>
+        </select>
+        <label class="sa-field-label" for="superagentTemplateInPlace">In place</label>
+        <select id="superagentTemplateInPlace">
+          <option value="">(not set)</option>
+          <option value="true">On</option>
+          <option value="false">Off</option>
+        </select>
+        <label class="sa-field-label" for="superagentTemplateCommitTests">Commit tests</label>
+        <select id="superagentTemplateCommitTests">
+          <option value="">(not set)</option>
+          <option value="true">On</option>
+          <option value="false">Off</option>
+        </select>
+        <div class="sa-note">{{name}} and {{name:default}} are filled in when the template is picked. In place applies to the primary folder only.</div>
+        <div id="superagentTemplateError" class="sa-error" hidden></div>
+      </div>
+      <footer>
+        <button type="button" id="superagentTemplateCancel" class="btn" title="Close without saving">Cancel</button>
+        <button type="submit" id="superagentTemplateSave" class="btn btn-primary" title="Save the template">Save</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog id="superagentRenameModal"class="modal" aria-labelledby="superagentRenameTitle">
+    <form class="modal-box" id="superagentRenameForm">
+      <header class="modal-header"><strong id="superagentRenameTitle">Rename job</strong></header>
+      <div class="modal-body sa-form">
+        <input type="text" id="superagentRenameInput" maxlength="200" required aria-labelledby="superagentRenameTitle">
+        <div class="sa-note">Changes the title shown here and on later workers' job cards. The branch and file paths keep the original name.</div>
+        <div id="superagentRenameError" class="sa-error" hidden></div>
+      </div>
+      <footer>
+        <button type="button" id="superagentRenameCancel" class="btn" title="Keep the current title">Cancel</button>
+        <button type="submit" id="superagentRenameSave" class="btn btn-primary" title="Save the new title">Save</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog id="superagentArtifactModal" class="modal" aria-labelledby="superagentArtifactTitle">
+    <div class="modal-box">
+      <header class="modal-header"><strong id="superagentArtifactTitle"></strong></header>
+      <div class="modal-body">
+        <div id="superagentArtifactNote" class="sa-muted" hidden></div>
+        <div id="superagentArtifactText"></div>
+      </div>
+      <footer>
+        <button type="button" id="superagentArtifactDownload" class="btn" disabled>Download</button>
+        <button type="button" id="superagentArtifactClose" class="btn" title="Close the artifact">Close</button>
       </footer>
     </div>
   </dialog>
@@ -688,9 +835,133 @@
     </div>
   </dialog>
 
+  <dialog id="autopilotFormModal" class="modal" aria-labelledby="autopilotFormTitle">
+    <form class="modal-box" id="autopilotForm" method="dialog">
+      <header class="modal-header"><strong id="autopilotFormTitle">New pilot</strong></header>
+      <div class="modal-body">
+        <div class="sa-form ap-form-grid">
+          <div class="ap-col">
+            <h3 class="ap-section-title">What and where</h3>
+
+            <label class="sa-field">
+              <span class="sa-field-label">Name</span>
+              <input type="text" id="apName" required maxlength="80" placeholder="Nightly triage" />
+              <span class="sa-note" title="Unique across all pilots. The session it fires is named after the pilot, so another session can /ask it by name.">Unique across all pilots. The session it fires is named after the pilot, so another session can /ask it by name.</span>
+            </label>
+
+            <div class="sa-field">
+              <label class="sa-field-label" for="apCwd">Project folder</label>
+              <div class="sa-recent-anchor" id="apCwdAnchor">
+                <div class="sa-folder-row" id="apCwdRow">
+                  <input type="text" id="apCwd" required placeholder="C:\path\to\project" />
+                  <button type="button" id="apBrowseBtn" class="btn" title="Browse for a project folder">Browse</button>
+                </div>
+              </div>
+            </div>
+
+            <label class="sa-field">
+              <span class="sa-field-label">Prompt</span>
+              <textarea id="apPrompt" required rows="4" placeholder="/triage-backlog"></textarea>
+              <span class="sa-note" title="Sent verbatim on every firing, into a brand-new conversation. It may itself be a slash command.">Sent verbatim on every firing, into a brand-new conversation. It may itself be a slash command.</span>
+            </label>
+
+            <div class="sa-field">
+              <span class="sa-field-label" id="apProviderLabel">Agent</span>
+              <div id="apProvider" class="ap-segmented" role="radiogroup" aria-labelledby="apProviderLabel"></div>
+            </div>
+
+            <div class="ap-pair">
+              <label class="sa-field">
+                <span class="sa-field-label">Model</span>
+                <input type="text" id="apModel" placeholder="(provider default)" title="Leave blank for the provider's default. Validated against the same safe-argument rule a hand-started session uses." />
+              </label>
+              <label class="sa-field">
+                <span class="sa-field-label">Reasoning effort</span>
+                <select id="apEffort" title="Reasoning effort levels the chosen agent supports."></select>
+              </label>
+            </div>
+
+            <div class="sa-field">
+              <span class="sa-field-label" id="apModeLabel" title="This governs tool permissions for the whole unattended run. acceptEdits / bypassPermissions / dontAsk / auto all write to the working tree without asking.">Permission mode</span>
+              <div id="apMode" class="ap-mode-cards" role="radiogroup" aria-labelledby="apModeLabel"></div>
+              <div id="apModeWarn" class="sa-note warn" role="status" hidden></div>
+            </div>
+          </div>
+
+          <div class="ap-col">
+            <h3 class="ap-section-title">When</h3>
+
+            <label class="sa-field">
+              <span class="sa-field-label">Run every</span>
+              <span class="ap-inline"><input type="number" id="apEveryMinutes" min="1" max="10080" required /> <span>minutes</span></span>
+            </label>
+
+            <label class="sa-check">
+              <input type="checkbox" id="apWindowEnabled" />
+              <span>Only inside an active window</span>
+            </label>
+            <div class="ap-sub" id="apWindowRow" hidden>
+              <div class="ap-inline">
+                <label class="visually-hidden" for="apWindowFrom">Window start</label>
+                <input type="time" id="apWindowFrom" value="09:00" />
+                <span>to</span>
+                <label class="visually-hidden" for="apWindowTo">Window end</label>
+                <input type="time" id="apWindowTo" value="17:00" />
+              </div>
+              <div class="ap-weekdays" id="apWeekdays"></div>
+              <span class="sa-note">An end time earlier than the start crosses midnight. The weekday is the day the window OPENED, so 01:00 Saturday belongs to Friday night.</span>
+              <div id="apWindowWarn" class="sa-note warn" role="status" hidden></div>
+            </div>
+
+            <div id="apSchedulePreview" class="ap-preview" aria-live="polite"></div>
+
+            <h3 class="ap-section-title">Safety</h3>
+
+            <label class="sa-check" title="Runs in the project folder before each firing. A non-zero exit or a timeout skips the run, with the command's output as the reason. This executes arbitrary shell from your config file on a schedule.">
+              <input type="checkbox" id="apGateEnabled" />
+              <span>Only run if a command succeeds</span>
+            </label>
+            <div class="ap-sub" id="apGateRow" hidden>
+              <label class="visually-hidden" for="apGateCommand">Gate command</label>
+              <input type="text" id="apGateCommand" placeholder="git fetch && git log --oneline -1 origin/main" />
+              <div class="ap-inline">
+                <label class="visually-hidden" for="apGateTimeout">Gate timeout (ms)</label>
+                <input type="number" id="apGateTimeout" min="1000" max="600000" value="30000" />
+                <span>ms timeout</span>
+              </div>
+              <span class="sa-note">Runs in the project folder before each firing. A non-zero exit or a timeout skips the run, with the command's output as the reason. This executes arbitrary shell from your config file on a schedule.</span>
+              <div id="apGateWarn" class="sa-note warn" role="status" hidden></div>
+            </div>
+
+            <label class="sa-field" id="apInputPolicyRow">
+              <span class="sa-field-label">When it asks a question</span>
+              <select id="apInputPolicy" title="Governs AskUserQuestion only. Tool permissions stay governed by the permission mode, and an end-of-plan approval is never auto-approved. Claude only.">
+                <option value="ask">Wait for me (notify)</option>
+                <option value="recommended">Pick the recommended answer</option>
+              </select>
+              <span class="sa-note">Governs AskUserQuestion only. Tool permissions stay governed by the permission mode, and an end-of-plan approval is never auto-approved. Claude only.</span>
+              <div id="apInputPolicyWarn" class="sa-note warn" role="status" hidden></div>
+            </label>
+
+            <label class="sa-field">
+              <span class="sa-field-label">Runaway backstop</span>
+              <span class="ap-inline"><input type="number" id="apMaxStallMinutes" min="1" max="1440" value="60" /> <span>minutes</span></span>
+              <span class="sa-note">Force-closes a run after this long with no new messages. NOT a hang detector: a single long tool call (a build, a test suite) emits nothing while it works, so keep this generous.</span>
+            </label>
+          </div>
+        </div>
+      </div>
+      <footer>
+        <div id="autopilotFormError" class="ap-footer-error" role="alert" hidden></div>
+        <button type="button" id="apCancelBtn" class="btn" title="Discard changes">Cancel</button>
+        <button type="submit" id="apSaveBtn" class="btn btn-primary" title="Save this pilot">Save pilot</button>
+      </footer>
+    </form>
+  </dialog>
+
   <!-- Prism.js (MIT, vendor/prism/LICENSE), self-hosted - classic non-module
        scripts so Prism.languages.* is a plain global by the time app.js
-       (type=module, deferred by default) runs. Load order matters: each
+       (imported by entry.js, type=module, deferred by default) runs. Load order matters: each
        language after core/markup/css/clike extends an earlier one. -->
   <script src="/vendor/prism/prism-core.js"></script>
   <script src="/vendor/prism/prism-markup.js"></script>
@@ -715,6 +986,6 @@
   <script src="/vendor/prism/prism-yaml.js"></script>
   <script src="/vendor/prism/prism-markdown.js"></script>
 
-  <script type="module" src="/app.js"></script>
+  <script type="module" src="/entry.js"></script>
 </body>
 </html>

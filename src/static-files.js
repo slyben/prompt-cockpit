@@ -9,16 +9,21 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 // No Node-specific imports; shared verbatim with the browser rather than
 // duplicated into public/. permissions.js is mode-cycle order;
-// stream-join.js is Grok token-join whitespace (also used by grok-messages.js);
+// stream-join.js is Grok token-join whitespace (also imported by grok-messages.js);
 // thinking-rules.js is the per-model Off/budget rules (also used by the
-// thinking/effort routes).
-const SHARED_SRC_FILES = new Set(['permissions.js', 'stream-join.js', 'thinking-rules.js']);
+// thinking/effort routes); autopilot-schedule.js is due-ness/window/back-off
+// math, so the panel's "next run" label and the supervisor's own precondition
+// check are literally the same code rather than two implementations that
+// drift. attachment-rules.js is the attachment type/size table, so the New job
+// dialog's pre-check and the server's check cannot disagree.
+const SHARED_SRC_FILES = new Set(['permissions.js', 'stream-join.js', 'thinking-rules.js', 'autopilot-schedule.js', 'notify-dedupe.js', 'attachment-rules.js', 'command-markup.js']);
 
 const CONTENT_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
 };
 
 export async function serveStatic(req, res, url) {

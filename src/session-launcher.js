@@ -7,9 +7,16 @@ import { readdir, stat } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { readJobCard } from './job-card.js';
+import { parseCommandMarkup } from './command-markup.js';
 
 const PROJECTS_DIR = path.join(homedir(), '.claude', 'projects');
-const MAX_LISTED = 30;
+const MAX_ENTRIES = 30;
+const MAX_SCANNED = 1000;
+const MAX_SIBLINGS_SCANNED = 500;
+const SCAN_CACHE_LIMIT = 2000;
+const LABEL_MAX = 120;
+const scanCache = new Map();
 const MAX_LINES_SCANNED = 200; // enough to find cwd + a label without reading huge transcripts
 
 // Unbounded file-list underneath listResumableSessions' 30-file/newest-first
@@ -38,46 +45,118 @@ export async function listAllSessionFiles(projectsDir = PROJECTS_DIR) {
       if (!fileEntry.isFile() || !fileEntry.name.endsWith('.jsonl')) continue;
       const filePath = path.join(dir, fileEntry.name);
       let mtimeMs;
+      let size;
       try {
-        mtimeMs = (await stat(filePath)).mtimeMs;
+        ({ mtimeMs, size } = await stat(filePath));
       } catch {
         continue;
       }
-      files.push({ filePath, projectDirName: entry.name, sessionId: fileEntry.name.replace(/\.jsonl$/, ''), mtimeMs });
+      files.push({ filePath, projectDirName: entry.name, sessionId: fileEntry.name.replace(/\.jsonl$/, ''), mtimeMs, size });
     }
   }
   return files;
 }
 
-export async function listResumableSessions(projectsDir = PROJECTS_DIR) {
+const entryKey = (d) => (d.job ? `job:${d.job.jobId}` : `session:${d.sessionId}`);
+
+export async function listResumableSessions(projectsDir = PROJECTS_DIR, { maxEntries = MAX_ENTRIES, maxScanned = MAX_SCANNED } = {}) {
   const files = await listAllSessionFiles(projectsDir);
   files.sort((a, b) => b.mtimeMs - a.mtimeMs);
-  const top = files.slice(0, MAX_LISTED);
 
-  const sessions = await Promise.all(top.map(describeSession));
-  return sessions.filter(Boolean);
+  const keys = new Set();
+  const picked = [];
+  const seen = new Set();
+  let scanned = 0;
+  for (const file of files) {
+    if (scanned >= maxScanned) break;
+    scanned += 1;
+    seen.add(file.filePath);
+    const described = await describeSession(file);
+    if (!described) continue;
+    const key = entryKey(described);
+    if (!keys.has(key) && keys.size >= maxEntries) break;
+    keys.add(key);
+    picked.push(described);
+  }
+
+  const jobDirs = new Map();
+  for (const d of picked) {
+    if (!d.job) continue;
+    if (!jobDirs.has(d.job.jobId)) jobDirs.set(d.job.jobId, new Set());
+    jobDirs.get(d.job.jobId).add(d.projectDirName);
+  }
+  if (jobDirs.size) {
+    const allDirs = new Set([...jobDirs.values()].flatMap((set) => [...set]));
+    let siblingScans = 0;
+    for (const file of files) {
+      if (siblingScans >= MAX_SIBLINGS_SCANNED) break;
+      if (seen.has(file.filePath) || !allDirs.has(file.projectDirName)) continue;
+      siblingScans += 1;
+      const described = await describeSession(file);
+      if (described?.job && jobDirs.get(described.job.jobId)?.has(file.projectDirName)) picked.push(described);
+    }
+  }
+
+  picked.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  return picked;
 }
 
-async function describeSession({ filePath, projectDirName, sessionId, mtimeMs }) {
-  let transcript;
-  try {
-    transcript = await scanTranscript(filePath);
-  } catch {
-    return null;
+async function describeSession({ filePath, projectDirName, sessionId, mtimeMs, size }) {
+  let scan;
+  const hit = scanCache.get(filePath);
+  if (hit && hit.mtimeMs === mtimeMs && hit.size === size) {
+    scan = hit.result;
+  } else {
+    // An unreadable transcript (removed mid-scan, locked) is left out.
+    try {
+      scan = await scanTranscript(filePath);
+    } catch {
+      return null;
+    }
+    scanCache.delete(filePath);
+    scanCache.set(filePath, { mtimeMs, size, result: scan });
+    while (scanCache.size > SCAN_CACHE_LIMIT) scanCache.delete(scanCache.keys().next().value);
   }
-  return {
+  const out = {
     sessionId,
-    cwd: transcript.cwd || null,
+    cwd: scan.cwd || null,
     projectDirName,
-    label: transcript.label || null,
+    label: scan.label || null,
     mtimeMs,
     provider: 'claude',
   };
+  if (scan.job) out.job = { ...scan.job };
+  if (scan.command) out.command = { ...scan.command };
+  return out;
+}
+
+function textOf(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content.filter((b) => b && b.type === 'text' && typeof b.text === 'string').map((b) => b.text).join('\n');
+}
+
+const str = (v) => (typeof v === 'string' && v ? v : null);
+
+function jobFromCard(card) {
+  const primary = Array.isArray(card.repos) ? card.repos.find((r) => r && r.id === 'primary') : null;
+  const job = {
+    jobId: card.jobId,
+    phaseId: str(card.phaseId),
+    taskId: str(card.taskId),
+    attemptId: str(card.attemptId),
+    title: str(card.title),
+    primaryWorktree: primary ? str(primary.worktree) : null,
+  };
+  const label = [job.title ?? job.jobId, job.phaseId, job.taskId].filter(Boolean).join(' · ');
+  return { job, label };
 }
 
 async function scanTranscript(filePath) {
   let cwd = null;
   let label = null;
+  let job = null;
+  let command = null;
 
   const stream = createReadStream(filePath, { encoding: 'utf8' });
   let streamErr = null;
@@ -102,8 +181,24 @@ async function scanTranscript(filePath) {
       // sentinel from session.js persists as one, wrapped as "[MESSAGE FROM
       // NON-USER SOURCE...]") - skip them so the resume list shows what was
       // actually typed, not that wrapper text.
-      if (!label && !entry.isMeta && entry.type === 'user' && entry.message && typeof entry.message.content === 'string' && entry.message.content.length > 0) {
-        label = entry.message.content.slice(0, 120);
+      if (!label && !entry.isMeta && entry.type === 'user' && entry.message) {
+        const content = textOf(entry.message.content);
+        if (content.length > 0) {
+          const card = readJobCard(content);
+          const parsed = card && typeof card.jobId === 'string' && card.jobId ? jobFromCard(card) : null;
+          if (parsed) {
+            job = parsed.job;
+            label = parsed.label;
+          } else {
+            const cmd = parseCommandMarkup(content);
+            if (cmd) {
+              command = cmd;
+              label = `/${cmd.name} ${cmd.args}`.trim().slice(0, LABEL_MAX);
+            } else {
+              label = content.slice(0, LABEL_MAX);
+            }
+          }
+        }
       }
       if (cwd && label) break;
     }
@@ -113,7 +208,7 @@ async function scanTranscript(filePath) {
     stream.destroy();
   }
 
-  return { cwd, label };
+  return { cwd, label, job, command };
 }
 
 export function isValidCwd(candidate) {

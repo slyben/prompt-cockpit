@@ -16,12 +16,26 @@ const GROK_PRICING = loadModels('pricing_grok.json');
 const CODEX_PRICING = loadModels('pricing_codex.json');
 const ANTIGRAVITY_PRICING = loadModels('pricing_antigravity.json');
 
-function ratesFor(model) {
+const PROVIDER_PREFIX = 'anthropic.';
+
+function exactRates(model) {
   if (model && Object.prototype.hasOwnProperty.call(ANTIGRAVITY_PRICING, model)) return ANTIGRAVITY_PRICING[model];
   if (model && Object.prototype.hasOwnProperty.call(GROK_PRICING, model)) return GROK_PRICING[model];
   if (model && Object.prototype.hasOwnProperty.call(CODEX_PRICING, model)) return CODEX_PRICING[model];
   if (model && Object.prototype.hasOwnProperty.call(CLAUDE_PRICING, model)) return CLAUDE_PRICING[model];
   return null;
+}
+
+// The id whose pricing entry ratesFor uses, or null for an unpriced model.
+export function pricedModelId(model) {
+  if (exactRates(model)) return model;
+  if (typeof model === 'string' && model.startsWith(PROVIDER_PREFIX) && exactRates(model.slice(PROVIDER_PREFIX.length))) return model.slice(PROVIDER_PREFIX.length);
+  return null;
+}
+
+function ratesFor(model) {
+  const id = pricedModelId(model);
+  return id ? exactRates(id) : null;
 }
 
 // usage: a BetaMessage.usage object off the live SDK stream (assistant

@@ -2,8 +2,9 @@
 // features' client-side glue. Rendering lives in stream-view.js, input in
 // compose.js/file-picker.js and the directory picker in dir-browser.js.
 import { getOperatorToken, initOperatorGate } from '/operator-auth.js';
-import { renderMessage, resetStreamView, prependHistory, isScrolledToBottom, setAutoCollapsePreviousGroup } from '/stream-view.js';
+import { renderMessage, resetStreamView, prependHistory, isScrolledToBottom, setAutoCollapsePreviousGroup, setCommandSource } from '/stream-view.js';
 import { initCompose } from '/compose.js';
+import { initComposePill } from '/command-pill.js';
 import { initFilePicker } from '/file-picker.js';
 import { initDropTarget } from '/drop-target.js';
 import { initCommandPicker } from '/command-picker.js';
@@ -27,6 +28,9 @@ import { initDetailPane } from '/detail-pane.js';
 import { initTerminalPanel } from '/terminal-panel.js';
 import { diffFromResponse } from '/changes-model.js';
 import { initSessionListPane } from '/session-list-pane.js';
+import { initAutopilotPanel } from '/autopilot-panel.js';
+import { initAutopilotForm } from '/autopilot-form.js';
+import { initNotificationsPanel, openSuperagentView } from '/notifications-panel.js';
 import { initQueuePanel } from '/queue-panel.js';
 import { createPromptHistoryStore, fuzzyScore } from '/prompt-history.js';
 import { initHistorySearch } from '/history-search.js';
@@ -34,6 +38,9 @@ import { PERMISSION_MODES } from '/permissions.js';
 import { thinkingRulesFor, offBlockedReason, effortBlockedByOffReason } from '/thinking-rules.js';
 import { createProviderCatalog, supportedEffortsForModel, visibleAccounts, visibleProviders } from '/provider-catalog.js';
 import { createAgentLivenessTracker } from '/agent-liveness.js';
+import { groupHome } from '/home-list.js';
+import { appendSessionTitle, renderHomeList } from '/home-view.js';
+import { providerPickerKind, runningDot, folderLabel } from '/home-format.js';
 
 // Starts with the two providers understood by older servers. The launcher
 // replaces this with /api/providers metadata once that request completes.
@@ -53,12 +60,19 @@ const startNameInput = document.getElementById('startNameInput');
 const startTargetSelect = document.getElementById('startTargetSelect');
 const startSubscriptionError = document.getElementById('startSubscriptionError');
 const targetLimits = new Map(); // providerId -> initSubscriptionLimits instance
+// The radiogroup view of startTargetSelect (2-4 targets; see providerPickerKind).
+const startProviderToggle = document.getElementById('startProviderToggle');
+const startEffortLabel = document.getElementById('startEffortLabel');
 const startModelSelect = document.getElementById('startModelSelect');
 const startEffortSelect = document.getElementById('startEffortSelect');
 const startClaudeEffortSelect = document.getElementById('startClaudeEffortSelect');
 const browseBtn = document.getElementById('browseBtn');
 const recentFoldersSelect = document.getElementById('recentFoldersSelect');
 const resumeListEl = document.getElementById('resumeList');
+const homeSearch = document.getElementById('homeHistorySearch');
+const homeSearchStatus = document.getElementById('homeSearchStatus');
+const runningNowEl = document.getElementById('runningNow');
+const runningNowListEl = document.getElementById('runningNowList');
 const modeBtn = document.getElementById('modeBtn');
 const stopBtn = document.getElementById('stopBtn');
 const toolRevealBtn = document.getElementById('toolRevealBtn');
@@ -187,6 +201,89 @@ const sessionListPane = initSessionListPane({
   onWidthChange: (width) => patchSettings({ sessionListPaneWidth: width }),
 });
 
+// Pilots/Logs pane for the auto-pilot supervisor - same fixed-overlay/measured-
+// top/resizable pattern as sessionListPane above.
+const autopilotPanel = initAutopilotPanel({
+  panel: document.getElementById('autopilotPane'),
+  body: document.getElementById('autopilotBody'),
+  tabsEl: document.getElementById('autopilotTabs'),
+  headerEl: document.querySelector('.app-header'),
+  toggleBtn: document.getElementById('autopilotBtn'),
+  closeBtn: document.getElementById('autopilotCloseBtn'),
+  newBtn: document.getElementById('autopilotNewBtn'),
+  spendEl: document.getElementById('autopilotSpend'),
+  resizeHandle: document.getElementById('autopilotResizeHandle'),
+  // Same persistence pair sessionListPane above uses.
+  initialWidth: persistedTurnChartPrefs.autopilotPaneWidth,
+  onWidthChange: (width) => patchSettings({ autopilotPaneWidth: width }),
+  onEdit: (pilot) => autopilotForm.openEdit(pilot),
+  onCreate: () => autopilotForm.openCreate(),
+  onOpenRun: (open, label) => historyPane.open({
+    sessionId: open.providerSessionId,
+    cwd: open.cwd,
+    provider: open.provider,
+    label,
+    assistantLabel: providerCatalog.label(open.provider),
+  }),
+  providerLabel: (id) => providerCatalog.label(id),
+});
+
+const autopilotForm = initAutopilotForm({
+  modal: document.getElementById('autopilotFormModal'),
+  form: document.getElementById('autopilotForm'),
+  titleEl: document.getElementById('autopilotFormTitle'),
+  errorEl: document.getElementById('autopilotFormError'),
+  cancelBtn: document.getElementById('apCancelBtn'),
+  browseBtn: document.getElementById('apBrowseBtn'),
+  getProviderCatalog: () => providerCatalog,
+  openDirBrowser: (start, onSelect) => dirBrowser.open(start || '', onSelect),
+  onSaved: () => autopilotPanel.refresh(),
+  fields: {
+    name: document.getElementById('apName'),
+    cwd: document.getElementById('apCwd'),
+    provider: document.getElementById('apProvider'),
+    model: document.getElementById('apModel'),
+    effort: document.getElementById('apEffort'),
+    mode: document.getElementById('apMode'),
+    prompt: document.getElementById('apPrompt'),
+    everyMinutes: document.getElementById('apEveryMinutes'),
+    windowEnabled: document.getElementById('apWindowEnabled'),
+    windowRow: document.getElementById('apWindowRow'),
+    windowFrom: document.getElementById('apWindowFrom'),
+    windowTo: document.getElementById('apWindowTo'),
+    weekdays: document.getElementById('apWeekdays'),
+    gateEnabled: document.getElementById('apGateEnabled'),
+    gateRow: document.getElementById('apGateRow'),
+    gateCommand: document.getElementById('apGateCommand'),
+    gateTimeout: document.getElementById('apGateTimeout'),
+    inputPolicy: document.getElementById('apInputPolicy'),
+    inputPolicyRow: document.getElementById('apInputPolicyRow'),
+    modeWarn: document.getElementById('apModeWarn'),
+    inputPolicyWarn: document.getElementById('apInputPolicyWarn'),
+    gateWarn: document.getElementById('apGateWarn'),
+    windowWarn: document.getElementById('apWindowWarn'),
+    maxStallMinutes: document.getElementById('apMaxStallMinutes'),
+    schedulePreview: document.getElementById('apSchedulePreview'),
+  },
+});
+
+const superagentBtn = document.getElementById('superagentBtn');
+superagentBtn.addEventListener('click', () => openSuperagentView());
+
+initNotificationsPanel({
+  button: document.getElementById('notificationsBtn'),
+  panel: document.getElementById('notificationsPanel'),
+  headerEl: document.querySelector('.app-header'),
+  superagentButton: superagentBtn,
+  // Not `autopilotBtn.click()`: that toggles, so it would CLOSE the pane
+  // whenever it was already open. Open explicitly and force the Pilots tab,
+  // since an operator sitting on Logs would otherwise see no pilot list.
+  onOpenPilots: () => {
+    autopilotPanel.openPane();
+    autopilotPanel.selectTab('pilots');
+  },
+});
+
 const operatorGate = initOperatorGate({
   banner: document.getElementById('operatorGate'),
   input: document.getElementById('operatorTokenInput'),
@@ -194,6 +291,7 @@ const operatorGate = initOperatorGate({
   onSaved: () => {
     applyAvailableProviders();
     sessionListPane.refreshCount();
+    retryAttach();
   },
 });
 
@@ -325,6 +423,7 @@ let sessionId = null;
 let sessionToken = null;
 let currentMode = 'default';
 let availableCommands = [];
+setCommandSource(streamEl, () => availableCommands);
 let availableAgents = []; // Query.supportedAgents(), fetched once on connect - see the `if (!reconnect)` block below
 // Sticky "default agent" set by clicking a roster entry (renderAgentsList) -
 // null means no forced delegation. Applied client-side only (see onSend
@@ -419,6 +518,7 @@ const approvalPanel = initApprovalPanel({
   gitPushBlockBtn: document.getElementById('gitPushBlockBtn'),
   detailPane,
   tabChrome,
+  isLiveWorker: () => document.body.classList.contains('live-worker'),
   postDecision: (payload) => fetch(`/api/sessions/${encodeURIComponent(sessionId)}/approval-decision`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...authHeaders() },
@@ -473,6 +573,55 @@ function clearActiveSession() {
   history.replaceState(null, '', url);
 })();
 
+// Opening a pilot's session from the notification bell. Same sessionStorage
+// trap as ?newTab=1 above: per the HTML spec a script-opened same-origin tab
+// gets a COPY of the opener's sessionStorage, so without clearing it first
+// rejoinActiveSession() below silently reattaches this tab to the OPENER's
+// session instead of the pilot's.
+//
+// The token deliberately is not in the URL - it is fetched from
+// /api/sessions/:id/attach-token, which is operator-gated (like every /api/
+// route) and scoped server-side to pilot-owned sessions.
+const attachSessionId = (() => {
+  const url = new URL(window.location.href);
+  const id = url.searchParams.get('attach');
+  if (!id) return null;
+  clearActiveSession();               // MUST happen before rejoinActiveSession
+  url.searchParams.delete('attach');
+  history.replaceState(null, '', url);
+  return id;
+})();
+
+// Set when the attach was refused for want of the operator token: the ?attach=
+// is already gone from the URL, so saving the token is what retries it. Once
+// only, so a later token save does not pull the tab back to that session.
+let attachAwaitsToken = false;
+
+function retryAttach() {
+  if (!attachAwaitsToken) return;
+  attachAwaitsToken = false;
+  adoptAttachedSession().then((ok) => ok && rejoinActiveSession());
+}
+
+async function adoptAttachedSession() {
+  if (!attachSessionId) return false;
+  try {
+    const res = await fetch(`/api/sessions/${encodeURIComponent(attachSessionId)}/attach-token`);
+    if (res.status === 401) attachAwaitsToken = true;
+    if (!res.ok) {
+      const { error } = await res.json().catch(() => ({}));
+      console.warn(`could not attach to ${attachSessionId}: ${error || res.status}`);
+      return false;
+    }
+    const { id, token } = await res.json();
+    saveActiveSession(id, token);
+    return true;
+  } catch (err) {
+    console.warn(`could not attach to ${attachSessionId}:`, err);
+    return false;
+  }
+}
+
 // A chain continues the work in a new browser tab, leaving this one on the old
 // session. A script-opened tab gets a copy of our sessionStorage, so point our
 // active-session entry at the new session just for the open, then put it back.
@@ -521,7 +670,7 @@ function rememberRecentFolder(cwd) {
 
 function renderRecentFolders() {
   const list = loadRecentFolders();
-  recentFoldersSelect.innerHTML = '<option value="">…</option>';
+  recentFoldersSelect.innerHTML = '<option value="">🕘</option>';
   for (const cwd of list) {
     const opt = document.createElement('option');
     opt.value = cwd;
@@ -613,6 +762,12 @@ const compose = initCompose({
   },
 });
 compose.setEnabled(false);
+initComposePill({
+  textarea: document.getElementById('composeInput'),
+  backdrop: document.getElementById('composeBackdrop'),
+  getCommands: () => availableCommands,
+  isPickerOpen: isSuggestionPickerOpen,
+});
 
 initFilePicker({
   textarea: document.getElementById('composeInput'),
@@ -1321,6 +1476,8 @@ function returnToLauncher() {
   setState('idle'); // stops the spinner interval too (stopSpinner), so hiding activityBar below doesn't leave a dead interval running behind it
   tabChrome.setNeedsAttention(false);
   statsPanel.reset();
+  setWatchOnly(false);
+  setLiveWorker(false);
   document.body.dataset.screen = 'launcher';
   autoContinueLabel.hidden = true;
   rateLimitBanner.hidden = true;
@@ -1640,7 +1797,8 @@ function showThinkingError(message) {
   thinkingErrorEl.hidden = false;
 }
 document.addEventListener('keydown', (event) => {
-  if (event.key === 'Tab' && event.shiftKey && sessionId) {
+  if (document.body.classList.contains('watch-only')) return; // both shortcuts POST to the session
+  if (event.key === 'Tab' && event.shiftKey && sessionId && !isSupervisedWorker()) {
     if (event.target?.closest?.('dialog') || document.querySelector('dialog[open]')) return;
     const interactive = event.target?.closest?.('input, select, button, a, textarea')
       || (/^(INPUT|SELECT|BUTTON|A|TEXTAREA)$/i.test(event.target?.tagName || '') ? event.target : null);
@@ -2194,24 +2352,6 @@ async function onRewindClick(turnIndex) {
   }
 }
 
-// Coarse "how long ago" for the resume list (full timestamp lives in the
-// element's title on hover) - buckets rather than exact units past the first
-// couple, since "47 minutes ago" isn't more useful than "47m ago" here and
-// nobody needs second-level precision on a session that's been sitting for
-// a week.
-function formatRelativeTime(ms) {
-  const diffMs = Date.now() - ms;
-  if (diffMs < 0) return 'just now'; // clock skew guard
-  const minutes = Math.floor(diffMs / 60_000);
-  if (minutes < 1) return 'just now';
-  if (minutes < 60) return `${minutes}m ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  if (days < 7) return `${days}d ago`;
-  return new Date(ms).toLocaleDateString();
-}
-
 function targetValue(providerId, accountId) {
   return `${providerId}:${accountId || ''}`;
 }
@@ -2260,7 +2400,7 @@ function fillStartTargets() {
   const values = Array.from(startTargetSelect.options, (option) => option.value);
   const selected = [previous, remembered].find((value) => values.includes(value)) || values[0];
   if (selected) startTargetSelect.value = selected;
-  startTargetSelect.hidden = values.length <= 1;
+  renderProviderToggle(); // decides between the select, the toggle and neither
   // A broken accounts file leaves only Default; say so rather than letting
   // a remembered account silently turn into Default.
   const error = launchConfig(selectedProvider()).subscriptionsError;
@@ -2297,23 +2437,79 @@ function refreshTargetLimits() {
 }
 
 let resumableGen = 0;
-let resumableKey = null; // provider+subscription the list currently shows
+let homeHistory = null;
+
+function showHomeHistory() {
+  const query = homeSearch.value.trim();
+  homeSearchStatus.textContent = '';
+  if (!homeHistory) {
+    resumeListEl.replaceChildren();
+    return;
+  }
+  renderHomeList(resumeListEl, homeHistory.days, homeHistory.handlers, { query });
+  if (query && !resumeListEl.childElementCount) homeSearchStatus.textContent = 'No matching sessions.';
+}
+homeSearch.addEventListener('input', showHomeHistory);
+
+async function loadRunningNow(sessions, gen) {
+  try {
+    const res = await fetch('/api/sessions');
+    if (!res.ok) throw new Error(res.statusText);
+    const rows = await res.json();
+    if (gen !== resumableGen) return;
+    runningNowListEl.innerHTML = '';
+    for (const row of rows) {
+      const match = sessions.find((s) => s.sessionId && s.sessionId === (row.providerSessionId || row.claudeSessionId));
+      const li = document.createElement('li');
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'running-card';
+      btn.title = row.cwd || '';
+      const dot = document.createElement('span');
+      dot.className = `running-dot ${runningDot(row.state)}`;
+      const text = document.createElement('span');
+      text.className = 'running-text';
+      const meta = document.createElement('span');
+      meta.className = 'running-meta';
+      meta.textContent = `${folderLabel(row.cwd).name} · ${providerCatalog.label(row.provider)} · ${row.state}`;
+      meta.prepend(dot);
+      text.append(meta);
+      appendSessionTitle(text, 'running-title', match || { sessionId: row.id }, row.name);
+      const rejoin = document.createElement('span');
+      rejoin.className = 'running-rejoin';
+      rejoin.textContent = 'Rejoin →';
+      btn.append(text, rejoin);
+      btn.addEventListener('click', () => { location.href = `/?attach=${encodeURIComponent(row.id)}`; });
+      li.append(btn);
+      runningNowListEl.append(li);
+    }
+    runningNowEl.hidden = rows.length === 0;
+  } catch (err) {
+    runningNowEl.hidden = true;
+    console.error('running-now failed:', err);
+  }
+}
+
+// The history and session-title routes refuse a session with no recorded cwd.
+const hasCwd = (s) => typeof s.cwd === 'string' && s.cwd.trim().length > 0;
 
 async function loadResumable() {
   const provider = selectedProvider();
+  const subscription = selectedSubscription();
+  // One account's list must never show while another is selected, even from
+  // the search box's re-render of the cached copy.
+  const key = `${provider}:${subscription || ''}`;
+  const gen = ++resumableGen;
+  if (homeHistory?.key !== key) {
+    homeHistory = null;
+    showHomeHistory();
+  }
   if (!provider) {
-    resumeListEl.innerHTML = '';
+    runningNowEl.hidden = true;
     return;
   }
-  const gen = ++resumableGen;
-  const subscription = selectedSubscription();
   const params = new URLSearchParams({ provider });
   if (subscription) params.set('subscription', subscription);
-  // Only blank the list when it belongs to a different account/provider;
-  // a plain refresh keeps the old rows visible instead of flickering.
-  const key = `${provider}:${subscription || ''}`;
-  if (key !== resumableKey) resumeListEl.innerHTML = '';
-  resumableKey = key;
   let sessions;
   try {
     const res = await fetch(`/api/resumable?${params}`);
@@ -2329,46 +2525,27 @@ async function loadResumable() {
     return;
   }
   if (gen !== resumableGen) return;
-  resumeListEl.innerHTML = '';
-  for (const s of sessions) {
-    const li = document.createElement('li');
-    const info = document.createElement('button');
-    info.type = 'button';
-    info.className = 'resume-info';
-    const title = document.createElement('div');
-    // A durable title (session-titles.js, joined server-side into s.title)
-    // takes over the primary line; the transcript-derived label (the old
-    // primary text) drops to the title tooltip instead of disappearing, so
-    // a renamed session doesn't lose the "what was this actually about"
-    // context the first message used to carry.
-    title.textContent = s.title || s.label || s.sessionId;
-    if (s.title && s.label) title.title = s.label;
-    const cwd = document.createElement('div');
-    cwd.className = 'cwd';
-    cwd.textContent = s.cwd || s.projectDirName;
-    info.append(title, cwd);
-    // s.mtimeMs is the transcript file's own last-write time
-    // (session-launcher.js), i.e. when its last message landed - the
-    // closest thing to "when this session stopped" without parsing the
-    // last entry's timestamp.
-    if (s.mtimeMs) {
-      const time = document.createElement('div');
-      time.className = 'resume-time';
-      time.textContent = formatRelativeTime(s.mtimeMs);
-      time.title = new Date(s.mtimeMs).toLocaleString();
-      info.append(time);
+  const jobIds = [...new Set(sessions.map((s) => s.job?.jobId).filter((id) => typeof id === 'string'))].slice(0, 50);
+  let jobsById = {};
+  if (provider === 'claude' && jobIds.length) {
+    try {
+      const jr = await fetch(`/api/superagent/home-jobs?ids=${encodeURIComponent(jobIds.join(','))}`);
+      if (jr.ok) {
+        const body = await jr.json();
+        jobsById = Object.fromEntries((body.jobs || []).map((j) => [j.jobId, j]));
+      } else {
+        console.error('home-jobs failed:', jr.statusText);
+      }
+    } catch (err) {
+      console.error('home-jobs failed:', err);
     }
-    info.addEventListener('click', () => startSession({ cwd: s.cwd, resume: s.sessionId, provider, subscription: s.subscription || subscription }));
-    const hasCwd = typeof s.cwd === 'string' && s.cwd.trim().length > 0;
-    const renameBtn = document.createElement('button');
-    renameBtn.type = 'button';
-    renameBtn.className = 'btn renameResumeBtn';
-    renameBtn.textContent = '✎';
-    renameBtn.disabled = !hasCwd;
-    renameBtn.title = hasCwd ? 'Rename this session' : 'Unavailable: session has no recorded working directory';
-    renameBtn.addEventListener('click', async (event) => {
-      event.stopPropagation();
-      if (!hasCwd) return;
+    if (gen !== resumableGen) return;
+  }
+  loadRunningNow(sessions, gen);
+  const handlers = {
+    onResume: (s) => startSession({ cwd: s.cwd, resume: s.sessionId, provider, subscription: s.subscription || subscription }),
+    onRename: async (s) => {
+      if (!hasCwd(s)) return;
       const next = prompt('Rename this session:', s.title || '');
       if (next === null) return;
       try {
@@ -2381,30 +2558,18 @@ async function loadResumable() {
       } catch {
         // offline/blocked - list just keeps showing the old title, not fatal
       }
-    });
-    const viewBtn = document.createElement('button');
-    viewBtn.type = 'button';
-    viewBtn.className = 'btn viewHistoryBtn';
-    viewBtn.textContent = 'View';
-    viewBtn.disabled = !hasCwd;
-    viewBtn.title = hasCwd
-      ? 'Read-only transcript, no live session started'
-      : 'Unavailable: session has no recorded working directory';
-    viewBtn.addEventListener('click', (event) => {
-      event.stopPropagation();
-      if (!hasCwd) return;
-      historyPane.open({
-        sessionId: s.sessionId,
-        cwd: s.cwd,
-        label: s.title || s.label,
-        provider,
-        subscription: s.subscription || subscription,
-        assistantLabel: providerCatalog.label(provider),
-      });
-    });
-    li.append(info, renameBtn, viewBtn);
-    resumeListEl.append(li);
-  }
+    },
+    onView: (s) => hasCwd(s) && historyPane.open({
+      sessionId: s.sessionId,
+      cwd: s.cwd,
+      label: s.title || s.label,
+      provider,
+      subscription: s.subscription || subscription,
+      assistantLabel: providerCatalog.label(provider),
+    }),
+  };
+  homeHistory = { key, provider, days: groupHome(sessions, jobsById), handlers };
+  showHomeHistory();
 }
 
 // Static launch-time model/effort catalogs (formerly CLAUDE_START_MODELS/
@@ -2426,6 +2591,12 @@ function launchModels(provider) {
   }
   return [{ value: '', label: 'Default model' }];
 }
+
+function updateStartNameSummary() {
+  const name = startNameInput.value.trim();
+  document.getElementById('startNameSummary').textContent = name ? ' · ' + name : '';
+}
+startNameInput.addEventListener('input', updateStartNameSummary);
 
 let startModelsRequest = 0;
 async function fillStartModels() {
@@ -2504,15 +2675,13 @@ function fillStartEffort() {
     ? `${providerCatalog.label(provider)} reasoning effort for this session.`
     : "Claude's thinking budget for this session - tokens it can spend reasoning before answering. Default lets the model decide (adaptive thinking on Opus 5/Sonnet 5/Fable 5); Off explicitly disables it.";
   startEffortSelect.innerHTML = '';
+  startEffortLabel.textContent = thinkingBudget ? 'Thinking budget' : 'Effort';
   // Grok's effortOptions has no '' entry, so this override only ever fires
-  // for Claude. THINKING_BUDGET_PRESETS' '' label ("Default *") is fine in
-  // the Settings modal (adjacent "Thinking budget" label), but this launcher
-  // row sits right next to startClaudeEffortSelect's own bare "Default",
-  // so a plain "Default" here would read as ambiguous between the two dials.
+  // for Claude, whose row already carries the "Thinking budget" label.
   for (const item of list) {
     const opt = document.createElement('option');
     opt.value = item.value;
-    opt.textContent = (thinkingBudget && item.value === '') ? 'Default Thinking *' : item.label;
+    opt.textContent = (thinkingBudget && item.value === '') ? 'Model default' : item.label;
     startEffortSelect.append(opt);
   }
   // Claude's dedicated effort dial - a real, separate SDK option (not the
@@ -2526,7 +2695,7 @@ function fillStartEffort() {
     for (const opt of (options || [])) {
       const option = document.createElement('option');
       option.value = opt.value;
-      option.textContent = opt.value === '' ? 'Default effort' : opt.label;
+      option.textContent = opt.value === '' ? 'Default (High)' : opt.label;
       startClaudeEffortSelect.append(option);
     }
   }
@@ -2535,6 +2704,7 @@ function fillStartEffort() {
 startTargetSelect.addEventListener('change', () => {
   try { localStorage.setItem('cockpit:startTarget', startTargetSelect.value); } catch { /* storage unavailable */ }
   refreshTargetLimits();
+  syncProviderToggle();
   fillStartModels();
   fillStartEffort();
   loadResumable();
@@ -2542,11 +2712,72 @@ startTargetSelect.addEventListener('change', () => {
 startModelSelect.addEventListener('change', fillStartEffort);
 fillStartModels();
 
+// The toggle is only a view of startTargetSelect, which stays the one value
+// source: one radio per agent-and-account option, picking one sets the select
+// and fires its change. Labels follow the options, which the quota pollers
+// (subscription-limits.js) rewrite in place.
+function chooseTarget(value) {
+  if (startTargetSelect.value === value) return;
+  startTargetSelect.value = value;
+  startTargetSelect.dispatchEvent(new Event('change'));
+}
+
+function syncProviderToggle() {
+  for (const radio of startProviderToggle.querySelectorAll('[role=radio]')) {
+    const checked = radio.dataset.target === startTargetSelect.value;
+    radio.setAttribute('aria-checked', String(checked));
+    radio.tabIndex = checked ? 0 : -1;
+  }
+}
+
+function renderProviderToggle() {
+  const options = [...startTargetSelect.options];
+  const pickerKind = providerPickerKind(options.length);
+  startTargetSelect.hidden = pickerKind !== 'select';
+  startProviderToggle.hidden = pickerKind !== 'toggle';
+  startProviderToggle.replaceChildren();
+  if (pickerKind !== 'toggle') return;
+  for (const option of options) {
+    const radio = document.createElement('button');
+    radio.type = 'button';
+    radio.setAttribute('role', 'radio');
+    radio.dataset.target = option.value;
+    radio.textContent = option.textContent;
+    if (option.title) radio.title = option.title;
+    radio.addEventListener('click', () => chooseTarget(option.value));
+    startProviderToggle.append(radio);
+  }
+  syncProviderToggle();
+}
+
+new MutationObserver(() => {
+  for (const radio of startProviderToggle.querySelectorAll('[role=radio]')) {
+    const option = [...startTargetSelect.options].find((o) => o.value === radio.dataset.target);
+    if (!option) continue;
+    if (radio.textContent !== option.textContent) radio.textContent = option.textContent;
+    if (option.title) radio.title = option.title;
+    else radio.removeAttribute('title');
+  }
+}).observe(startTargetSelect, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['title', 'label'] });
+
+startProviderToggle.addEventListener('keydown', (event) => {
+  const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0;
+  if (!step) return;
+  event.preventDefault();
+  const radios = [...startProviderToggle.querySelectorAll('[role=radio]')];
+  if (!radios.length) return;
+  const current = radios.findIndex((radio) => radio.dataset.target === startTargetSelect.value);
+  const next = radios[(current + step + radios.length) % radios.length];
+  chooseTarget(next.dataset.target);
+  next.focus();
+});
+
 // Checked once on launch (server caches the result too - see
 // src/provider-availability.js). Strips any <option> for a provider whose
 // CLI isn't installed here (e.g. no `grok` binary), and if that leaves only
-// one provider standing, hides the dropdown entirely rather than showing a
-// pointless single-choice select.
+// one provider standing, hides the picker entirely rather than showing a
+// pointless single choice. 2-4 targets (agent and account) get the toggle,
+// more the dropdown.
 async function applyAvailableProviders() {
   try {
     const res = await fetch('/api/providers');
@@ -2561,6 +2792,7 @@ async function applyAvailableProviders() {
     const providers = catalog.list();
     if (!providers.length) return;
     providerCatalog = catalog;
+    autopilotForm.refreshProviders(); // the placeholder catalog has no effort lists
     fillStartTargets();
     planUsagePanel.refresh();
     if (document.body.dataset.screen === 'launcher') refreshTargetLimits();
@@ -3016,6 +3248,21 @@ function connect(id, token, { reconnect = false } = {}) {
         settings.setDetailPaneEnabled(true);
       }
       detailPane.setTasks(payload.tasks);
+    } else if (payload.type === 'cockpit:watch-only') {
+      // Normally already set from the summary at rejoin; this covers a tab
+      // that reached a superagent worker some other way.
+      setWatchOnly(true);
+      setLiveWorker(false);
+    } else if (payload.type === 'cockpit:capabilities') {
+      // Sent on every attach with both flags, and by the superagent runner
+      // with only `live` when an attempt goes live or ends. The runner's
+      // sessions are always supervisor-owned, so without `watchOnly` a
+      // session that is not live is watch only.
+      const live = payload.live === true;
+      setWatchOnly(typeof payload.watchOnly === 'boolean' ? payload.watchOnly : !live);
+      setLiveWorker(live);
+    } else if (payload.type === 'cockpit:live-refused') {
+      renderMessage(streamEl, { type: 'result', subtype: 'error', error: payload.error });
     } else if (payload.type === 'cockpit:error') {
       renderMessage(streamEl, { type: 'result', subtype: 'error', error: payload.error });
     }
@@ -3277,6 +3524,69 @@ function computePromptSuggestion() {
   return match ? match[1].trim() : null;
 }
 
+// A superagent worker is watched, never driven: the server refuses its input
+// and POSTs (ERR_WATCH_ONLY), and body.watch-only (style-autopilot.css) hides
+// the controls that would only earn that refusal. The git-guard select is
+// disabled rather than hidden so its current mode stays readable. The Plugins
+// tab goes entirely: even listing plugins is a POST (loadOrReloadPlugins).
+function setWatchOnly(on) {
+  document.body.classList.toggle('watch-only', on);
+  document.getElementById('watchOnlyBanner').hidden = !on;
+  document.getElementById('gitGuardModeBtn').disabled = isSupervisedWorker();
+}
+
+// A live superagent attempt takes the user's input, queue edits, approval
+// decisions (allow-once) and Stop, and nothing else (session-actions.js's
+// LIVE_ACTIONS), so body.live-worker hides the same refused controls as
+// watch-only but leaves the composer, the queue, the approval controls and Stop.
+function setLiveWorker(on) {
+  document.body.classList.toggle('live-worker', on);
+  document.getElementById('liveWorkerBanner').hidden = !on;
+  document.getElementById('gitGuardModeBtn').disabled = isSupervisedWorker();
+  if (on) startCompanionPoll(); else stopCompanionPoll();
+}
+
+// A live worker may start the brainstorming visual companion at any point,
+// so the session page asks for it every 5 s while the session is a live
+// worker; detail-pane.js reveals the Companion tab on the first one found.
+const COMPANION_POLL_MS = 5000;
+let companionTimer = null;
+let companionRevealedFor = null;
+
+async function pollCompanion() {
+  const id = sessionId;
+  if (!id || !sessionToken) return;
+  try {
+    const res = await fetch(`/api/sessions/${encodeURIComponent(id)}/companion`, { headers: authHeaders() });
+    if (!res.ok || id !== sessionId || !document.body.classList.contains('live-worker')) return;
+    const { companion } = await res.json();
+    if (companion && companionRevealedFor !== id) {
+      companionRevealedFor = id;
+      if (!settings.isDetailPaneEnabled()) settings.setDetailPaneEnabled(true);
+    }
+    detailPane.setCompanion(companion || null);
+  } catch { /* the next poll retries */ }
+}
+
+// Polls at once even when the timer already runs: a timer started before
+// connect() set the session id polled nothing, and the capabilities frame
+// that calls this again is the first moment a poll can work.
+function startCompanionPoll() {
+  pollCompanion();
+  if (companionTimer != null) return;
+  companionTimer = setInterval(pollCompanion, COMPANION_POLL_MS);
+}
+
+function stopCompanionPoll() {
+  if (companionTimer != null) clearInterval(companionTimer);
+  companionTimer = null;
+  companionRevealedFor = null;
+}
+
+function isSupervisedWorker() {
+  return document.body.classList.contains('watch-only') || document.body.classList.contains('live-worker');
+}
+
 // Reconnect-on-reload: if this browser tab already had a live
 // session open, rejoin it instead of showing the launcher. `GET
 // /api/sessions/:id` confirms it is still live before attempting the
@@ -3292,6 +3602,9 @@ async function rejoinActiveSession() {
       clearActiveSession();
       return false;
     }
+    const summary = await res.json().catch(() => ({}));
+    setWatchOnly(summary.watchOnly === true);
+    setLiveWorker(summary.live === true);
     connect(saved.id, saved.token);
     return true;
   } catch {
@@ -3299,6 +3612,6 @@ async function rejoinActiveSession() {
   }
 }
 
-rejoinActiveSession().then((rejoined) => {
+adoptAttachedSession().then(() => rejoinActiveSession()).then((rejoined) => {
   if (!rejoined) loadResumable();
 });

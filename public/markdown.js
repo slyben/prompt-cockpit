@@ -20,6 +20,17 @@ const LINK_RE = new RegExp(`\\[([^\\]]+)\\]\\((${LINK_DEST_RE.source})\\)`);
 // GFM backslash-escape: a backslash before ASCII punctuation is a literal
 // escaped character, not a marker - e.g. "\*not bold\*" shouldn't italicize.
 const ESCAPE_RE = /\\([\\`*_{}[\]()#+\-.!~>])/;
+const BARE_URL_RE = /https?:\/\/[^\s<>]+/;
+const BARE_URL_TRAILING_RE = /[.,;:!?]+$/;
+const count = (text, ch) => text.split(ch).length - 1;
+
+// Trailing punctuation is prose, not URL; a trailing ")" is only prose when
+// it has no "(" to close, so "https://en.wikipedia.org/wiki/Foo_(bar)" keeps it.
+function trimBareUrl(raw) {
+  let url = raw.replace(BARE_URL_TRAILING_RE, '');
+  while (url.endsWith(')') && count(url, ')') > count(url, '(')) url = url.slice(0, -1).replace(BARE_URL_TRAILING_RE, '');
+  return url;
+}
 
 // Link destinations are model-generated (or prompt-injected) text, not a
 // trusted URL - unfiltered, a reply could turn "[click](javascript:...)"
@@ -67,7 +78,8 @@ const INLINE_CANDIDATES = [
 // above, applies it, loops on the remainder, and recurses into nested markers
 // up to MAX_INLINE_DEPTH so e.g. "**bold `code`**" nests safely without
 // risking stack overflow on pathological input.
-function renderInline(text, out, depth = 0) {
+function renderInline(text, out, options = {}, depth = 0) {
+  const candidates = options.autolink ? [...INLINE_CANDIDATES, { re: BARE_URL_RE, tag: 'bare' }] : INLINE_CANDIDATES;
   let rest = text;
   while (rest) {
     if (depth >= MAX_INLINE_DEPTH) {
@@ -75,7 +87,7 @@ function renderInline(text, out, depth = 0) {
       return;
     }
     let earliest = null;
-    for (const c of INLINE_CANDIDATES) {
+    for (const c of candidates) {
       const m = c.re.exec(rest);
       if (m && (!earliest || m.index < earliest.match.index)) earliest = { ...c, match: m };
     }
@@ -85,23 +97,23 @@ function renderInline(text, out, depth = 0) {
     }
     const { match, tag } = earliest;
     if (match.index > 0) out.append(document.createTextNode(rest.slice(0, match.index)));
+    let consumed = match[0].length;
     if (tag === 'esc') {
       out.append(document.createTextNode(match[1]));
+    } else if (tag === 'bare') {
+      const url = trimBareUrl(match[0]);
+      consumed = url.length;
+      appendLink(out, isSafeHref(url), url, options, depth);
     } else if (tag === 'a' || tag === 'img') {
       const href = isSafeHref(parseLinkDestination(match[2]));
       const label = match[1];
       if (href) {
-        const a = document.createElement('a');
-        a.href = href;
-        a.target = '_blank';
-        a.rel = 'noopener noreferrer';
-        renderInline(label, a, depth + 1);
-        out.append(a);
+        appendLink(out, href, label, options, depth);
       } else {
         // Unsafe scheme (javascript:, data:, vbscript:, ...) - render the
         // link/image label as plain text instead of dropping the content.
         // Images are links-or-text, never <img> (no remote fetch from a reply).
-        renderInline(label, out, depth + 1);
+        renderInline(label, out, options, depth + 1);
       }
     } else if (tag === 'code') {
       const code = document.createElement('code');
@@ -110,20 +122,54 @@ function renderInline(text, out, depth = 0) {
     } else if (tag === 'strongem') {
       const strong = document.createElement('strong');
       const em = document.createElement('em');
-      renderInline(match[1], em, depth + 1);
+      renderInline(match[1], em, options, depth + 1);
       strong.append(em);
       out.append(strong);
     } else {
       const el = document.createElement(tag);
-      renderInline(match[1] ?? match[2], el, depth + 1);
+      renderInline(match[1] ?? match[2], el, options, depth + 1);
       out.append(el);
     }
-    rest = rest.slice(match.index + match[0].length);
+    rest = rest.slice(match.index + consumed);
   }
 }
 
-function appendInline(parent, text) {
-  renderInline(text, parent);
+export function isWebUrl(href) {
+  try {
+    const { protocol } = new URL(href);
+    return protocol === 'http:' || protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+// `href` is already isSafeHref-approved (or null). Only http(s) goes to the
+// caller's renderLink; mailto: keeps the plain anchor; an http(s) URL that
+// new URL() rejects renders as text.
+function appendLink(out, href, label, options, depth = 0) {
+  if (!href) {
+    out.append(document.createTextNode(label));
+    return;
+  }
+  const web = /^https?:/i.test(href);
+  if (web && (options.renderLink || options.autolink) && !isWebUrl(href)) {
+    out.append(document.createTextNode(label));
+    return;
+  }
+  if (web && options.renderLink) {
+    out.append(options.renderLink(href, label));
+    return;
+  }
+  const a = document.createElement('a');
+  a.href = href;
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+  renderInline(label, a, { ...options, autolink: false }, depth + 1);
+  out.append(a);
+}
+
+function appendInline(parent, text, options) {
+  renderInline(text, parent, options);
 }
 
 // Splits one `| a | b |` row into trimmed cell strings, tolerant of a
@@ -181,7 +227,7 @@ function listItemMatch(line) {
 // recurses into a nested list appended inside that item's <li>, capped at
 // MAX_LIST_DEPTH so adversarial indentation flattens safely instead of
 // overflowing the call stack.
-function parseList(lines, start, indent, depth = 0) {
+function parseList(lines, start, indent, options, depth = 0) {
   const first = listItemMatch(lines[start]);
   const ordered = first.ordered;
   const list = document.createElement(ordered ? 'ol' : 'ul');
@@ -204,10 +250,10 @@ function parseList(lines, start, indent, depth = 0) {
       li.append(cb);
       content = task[2];
     }
-    appendInline(li, content);
+    appendInline(li, content, options);
     const next = i < lines.length ? listItemMatch(lines[i]) : null;
     if (next && next.indent > indent && depth < MAX_LIST_DEPTH) {
-      const nested = parseList(lines, i, next.indent, depth + 1);
+      const nested = parseList(lines, i, next.indent, options, depth + 1);
       li.append(nested.node);
       i = nested.i;
     }
@@ -221,7 +267,7 @@ function parseList(lines, start, indent, depth = 0) {
 // to `root`. Line-based, single pass, no lookahead beyond "does the next
 // line belong to the same block" - matches the flat structure of the prose
 // Claude actually writes (no nested lists/blockquotes support).
-export function renderMarkdown(text) {
+export function renderMarkdown(text, options = {}) {
   const root = document.createDocumentFragment();
   const lines = String(text ?? '').replace(/\r\n/g, '\n').split('\n');
   let i = 0;
@@ -229,7 +275,7 @@ export function renderMarkdown(text) {
   function flushParagraph(buf) {
     if (!buf.length) return;
     const p = document.createElement('p');
-    appendInline(p, buf.join('\n'));
+    appendInline(p, buf.join('\n'), options);
     root.append(p);
     buf.length = 0;
   }
@@ -278,7 +324,7 @@ export function renderMarkdown(text) {
     if (heading) {
       flushParagraph(paraBuf);
       const h = document.createElement(`h${heading[1].length}`);
-      appendInline(h, heading[2]);
+      appendInline(h, heading[2], options);
       root.append(h);
       i++;
       continue;
@@ -301,7 +347,7 @@ export function renderMarkdown(text) {
         i++;
       }
       const bq = document.createElement('blockquote');
-      appendInline(bq, quoteLines.join('\n'));
+      appendInline(bq, quoteLines.join('\n'), options);
       root.append(bq);
       continue;
     }
@@ -310,7 +356,7 @@ export function renderMarkdown(text) {
     const listItem = listItemMatch(line);
     if (listItem) {
       flushParagraph(paraBuf);
-      const { node, i: ni } = parseList(lines, i, listItem.indent);
+      const { node, i: ni } = parseList(lines, i, listItem.indent, options);
       root.append(node);
       i = ni;
       continue;
@@ -330,7 +376,7 @@ export function renderMarkdown(text) {
       headerCells.forEach((cell, idx) => {
         const th = document.createElement('th');
         if (aligns[idx]) th.style.textAlign = aligns[idx];
-        appendInline(th, cell);
+        appendInline(th, cell, options);
         headRow.append(th);
       });
       thead.append(headRow);
@@ -342,7 +388,7 @@ export function renderMarkdown(text) {
         headerCells.forEach((_, idx) => {
           const td = document.createElement('td');
           if (aligns[idx]) td.style.textAlign = aligns[idx];
-          appendInline(td, cells[idx] ?? '');
+          appendInline(td, cells[idx] ?? '', options);
           tr.append(td);
         });
         tbody.append(tr);

@@ -3,10 +3,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { createProviderCatalog, supportedEffortsForModel, visibleAccounts, visibleProviders } from '../public/provider-catalog.js';
+import { providerPickerKind } from '../public/home-format.js';
 
 const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
 const source = app.slice(app.indexOf('function targetValue('), app.indexOf('let resumableGen ='));
 const launcherModels = app.slice(app.indexOf('let startModelsRequest ='), app.indexOf('startTargetSelect.addEventListener'));
+// The radiogroup view of the target select (2-4 targets get it, see providerPickerKind).
+const toggleSource = app.slice(app.indexOf('function chooseTarget('), app.indexOf('// Checked once on launch'));
 function selectStub() {
   return {
     children: [], value: '', hidden: false,
@@ -19,7 +22,16 @@ function setup(remembered = 'claude:gmail', subscriptions = [{ id: 'default', la
   const target = selectStub();
   target.value = 'claude:';
   const model = selectStub();
+  const toggle = {
+    children: [], hidden: true,
+    replaceChildren() { this.children = []; },
+    append(radio) { this.children.push(radio); },
+    querySelectorAll() { return this.children; },
+    addEventListener() {},
+  };
   const context = vm.createContext({
+    startProviderToggle: toggle, providerPickerKind, startEffortLabel: { textContent: '' },
+    MutationObserver: class { observe() {} },
     URLSearchParams, encodeURIComponent, supportedEffortsForModel, visibleAccounts, visibleProviders,
     startTargetSelect: target, startSubscriptionError: { hidden: true, textContent: '' },
     startModelSelect: model, startEffortSelect: selectStub(), startClaudeEffortSelect: selectStub(),
@@ -29,20 +41,25 @@ function setup(remembered = 'claude:gmail', subscriptions = [{ id: 'default', la
       ...others,
     ] }),
     localStorage: { getItem: () => remembered },
-    document: { createElement: () => ({}) },
+    document: { createElement: () => ({ dataset: {}, setAttribute() {}, addEventListener() {} }) },
     console,
   });
   context.launchConfig = (id) => context.providerCatalog.get(id)?.launch || {};
   vm.runInContext(source, context);
-  return { context, target, model };
+  vm.runInContext(toggleSource, context);
+  return { context, target, model, toggle };
 }
 
-test('one dropdown lists every provider and account, and restores the remembered target', () => {
+test('one target list holds every provider and account, and restores the remembered target', () => {
   const ui = setup();
   ui.context.fillStartTargets();
-  assert.equal(ui.target.hidden, false);
   assert.deepEqual(ui.target.children.map((option) => option.value), ['claude:default', 'claude:gmail', 'codex:']);
   assert.deepEqual(ui.target.children.map((option) => option.textContent), ['Claude - Default', 'Claude - Gmail', 'Codex']);
+  // Three targets: the toggle shows one radio per option and the select stays hidden.
+  assert.equal(ui.target.hidden, true);
+  assert.equal(ui.toggle.hidden, false);
+  assert.deepEqual(ui.toggle.children.map((radio) => radio.dataset.target), ['claude:default', 'claude:gmail', 'codex:']);
+  assert.deepEqual(ui.toggle.children.map((radio) => radio.textContent), ['Claude - Default', 'Claude - Gmail', 'Codex']);
   assert.equal(ui.target.value, 'claude:gmail');
   assert.equal(ui.context.selectedProvider(), 'claude');
   assert.equal(ui.context.selectedSubscription(), 'gmail');
@@ -80,11 +97,12 @@ test('an obsolete stored target falls back to the first entry', () => {
   assert.equal(ui.context.selectedSubscription(), 'default');
 });
 
-test('the dropdown hides when there is only one choice', () => {
+test('the picker hides when there is only one choice', () => {
   const ui = setup('', [{ id: 'default', label: 'Default' }], undefined, []);
   ui.context.fillStartTargets();
   assert.equal(ui.target.children.length, 1);
   assert.equal(ui.target.hidden, true);
+  assert.equal(ui.toggle.hidden, true);
 });
 
 test('late model discovery from another account cannot overwrite the selected account catalog', async () => {
@@ -108,9 +126,9 @@ test('late model discovery from another account cannot overwrite the selected ac
 });
 
 test('an account config error is shown and keeps the selector visible', () => {
-  const { context, target } = setup('claude:gmail', [{ id: 'default', label: 'Default' }], 'bad json');
+  const { context, target, toggle } = setup('claude:gmail', [{ id: 'default', label: 'Default' }], 'bad json');
   context.fillStartTargets();
-  assert.equal(target.hidden, false);
+  assert.equal(target.hidden && toggle.hidden, false, 'one of the two pickers stays visible');
   assert.equal(context.startSubscriptionError.hidden, false);
   assert.match(context.startSubscriptionError.textContent, /bad json/);
 });

@@ -15,7 +15,7 @@ import path from 'node:path';
 import { fileSuggestions, normalizeExtraFolders, workspaceDiff } from '../sdk-adapter.js';
 import { respondJson, readJsonBody, extractToken, InvalidJsonError, BodyTooLargeError } from '../http-utils.js';
 import { readRawBody, saveUpload, UploadTooLargeError, TooManyUploadsError, UploadTimeoutError, UploadPathError } from '../uploads.js';
-import { seedSessionDefaults } from './sessions.js';
+import { seedSessionDefaults, WATCH_ONLY_REFUSAL } from './sessions.js';
 import { RATE_LIMIT_ACTIONS, normalizeChainTarget, normalizeChainList } from '../chain.js';
 import { normalizeChainOptions } from '../chain-policy.js';
 import { readChainLog } from '../chain-log.js';
@@ -441,8 +441,11 @@ const ACTIONS = {
   // What chaining has done in this folder, newest first (the morning-after view).
   'GET chain-log': async ({ row }) => ({ entries: await readChainLog(row.cwd, 50) }),
 
-  'POST approval-decision': async ({ id, row, req }) => {
+  'POST approval-decision': async ({ id, row, req, policy }) => {
     const body = await readJsonBody(req);
+    // A live superagent session's approvals are allow-once: it must not
+    // grant the worker a standing permission or write into its folder.
+    if (policy === 'live') delete body.alwaysAllow;
     // `alwaysAllow` rides along on the same decision object
     // session.js's resolveApproval receives, stripped back off before it's
     // handed to the SDK as the actual PermissionResult. `false`/undefined
@@ -604,7 +607,17 @@ const ACTIONS = {
   },
 };
 
+// The only non-GET actions a live superagent worker takes: the rest would
+// fork a session in the worker's folder (rewind), force the turn state the
+// runner judges completion by (force-idle) or change its settings. An
+// interrupted live turn ends without a result.json, which the runner ignores.
+const LIVE_ACTIONS = new Set(['approval-decision', 'interrupt']);
+
+// `sessionPolicy(sessionId) => 'live' | 'watch-only' | 'normal'` is supplied
+// by server.js from the superagent host; absent, every session is normal.
 export function registerSessionActionRoutes(router, {
+  sessionPolicy = () => 'normal',
+  companionForSession = async () => null,
   resetSession = registry.resetSession,
   seedDefaults = seedSessionDefaults,
 } = {}) {
@@ -619,11 +632,31 @@ export function registerSessionActionRoutes(router, {
       return respondJson(res, 401, { error: 'invalid or missing session token' });
     }
 
+    // Any method but GET on a superagent worker is refused unless the session
+    // is live and the action allowlisted, so an action added here later is
+    // covered without being listed.
+    const policy = sessionPolicy(id);
+    if (req.method !== 'GET') {
+      if (policy === 'watch-only' || (policy === 'live' && !LIVE_ACTIONS.has(action))) {
+        return respondJson(res, 403, WATCH_ONLY_REFUSAL);
+      }
+    }
+
+    if (action === 'companion' && req.method === 'GET') {
+      let companion = null;
+      try {
+        companion = (await companionForSession(id)) ?? null;
+      } catch {
+        companion = null;
+      }
+      return respondJson(res, 200, { companion });
+    }
+
     const handler = ACTIONS[`${req.method} ${action}`];
     if (!handler) return respondJson(res, 404, { error: 'not found' });
 
     try {
-      const body = await handler({ id, row, req, res, url, resetSession, seedDefaults });
+      const body = await handler({ id, row, req, res, url, policy, resetSession, seedDefaults });
       return respondJson(res, 200, body);
     } catch (err) {
       if (err instanceof RouteError) return respondJson(res, err.status, err.body);
