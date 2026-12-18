@@ -1,10 +1,18 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { MILESTONE_1_PIPELINE, defaultConfig } from '../src/superagent/config.js';
 import { fakeStartSession } from './test-helpers.mjs';
+
+// Every git child of a test process inherits this env, so a developer's own
+// global config or global ignore (a machine-wide `**/.claude/settings.local.json`
+// line, say) cannot change what these tests see. Set at import time, before any
+// test runs; each test file is its own process.
+process.env.GIT_CONFIG_GLOBAL = os.devNull;
+process.env.GIT_CONFIG_NOSYSTEM = '1';
+process.env.XDG_CONFIG_HOME = mkdtempSync(path.join(os.tmpdir(), 'sa-xdg-'));
 
 export const T0 = 1_000_000;
 export const MIN = 60_000;
@@ -13,17 +21,37 @@ export async function tempDir(prefix) {
   return fs.mkdtemp(path.join(os.tmpdir(), prefix));
 }
 
+// A fresh repo costs about eight git processes, and dozens of tests build one.
+// Build each distinct flavour once per process and copy it: a non-bare repo's
+// .git holds no absolute paths, so a plain copy is a working independent repo
+// (same initial commit, which no test tells apart).
+const repoTemplates = new Map();
+
 export async function initRepo(dir, { ignoreLocalSettings = true, commit = true } = {}) {
-  const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+  const key = `${ignoreLocalSettings}:${commit}`;
+  if (!repoTemplates.has(key)) {
+    repoTemplates.set(key, (async () => {
+      const template = await tempDir('sa-repo-template-');
+      const sha = buildRepo(template, { ignoreLocalSettings, commit });
+      return { template, sha };
+    })());
+  }
+  const { template, sha } = await repoTemplates.get(key);
   await fs.mkdir(dir, { recursive: true });
+  await fs.cp(template, dir, { recursive: true });
+  return sha;
+}
+
+function buildRepo(dir, { ignoreLocalSettings, commit }) {
+  const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
   git('init', '-q');
   // A machine-wide core.fsmonitor=true starts a daemon per repo that outlives
   // the test; worktrees share this setting.
   git('config', 'core.fsmonitor', 'false');
   git('config', 'user.email', 'test@example.com');
   git('config', 'user.name', 'Test');
-  await fs.writeFile(path.join(dir, 'README.md'), '# test\n');
-  if (ignoreLocalSettings) await fs.writeFile(path.join(dir, '.gitignore'), '.claude/settings.local.json\n');
+  writeFileSync(path.join(dir, 'README.md'), '# test\n');
+  if (ignoreLocalSettings) writeFileSync(path.join(dir, '.gitignore'), '.claude/settings.local.json\n');
   if (!commit) return null;
   git('add', '-A');
   git('commit', '-q', '-m', 'init');
