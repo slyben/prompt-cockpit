@@ -55,7 +55,20 @@ export function initDropTarget({ textarea, getSessionId, getSessionToken }) {
 
     const resolved = (tryResolve && (await resolve(sessionId, sessionToken, file, name)))
       || (getSessionId() === sessionId && (await upload(sessionId, sessionToken, file, name)));
-    if (!resolved || getSessionId() !== sessionId) return; // neither resolved nor uploaded, or session switched
+    if (getSessionId() !== sessionId) {
+      // Session switched mid-flight: the bare name resolves to nothing here,
+      // so drop it if it is still exactly where this drop put it.
+      if (textarea.value.slice(pos, pos + name.length + 1) === `${name} `) {
+        const caret = textarea.selectionStart;
+        const caretEnd = textarea.selectionEnd ?? caret;
+        const removed = name.length + 1;
+        textarea.value = textarea.value.slice(0, pos) + textarea.value.slice(pos + removed);
+        const adjust = (p) => (p <= pos ? p : Math.max(pos, p - removed));
+        textarea.setSelectionRange(adjust(caret), adjust(caretEnd));
+      }
+      return;
+    }
+    if (!resolved) return; // neither resolved nor uploaded
 
     // Replace exactly the span this drop inserted (`name` plus its
     // trailing space), not a blind string search - the textarea may have

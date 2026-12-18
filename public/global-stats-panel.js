@@ -307,7 +307,10 @@ function renderTokenUsage(stats) {
   for (const [x, timestamp, anchor] of labels) {
     draw('text', { x, y: 181, 'text-anchor': anchor }, dateFormat.format(timestamp));
   }
-  section.append(svg, renderProviderLegend(stats.hiddenProviders));
+  // Legend must match what the chart actually drew (it falls back to every
+  // provider when all are hidden).
+  const legendHidden = STATS_PROVIDERS.filter(({ id }) => !chartProviders.some((p) => p.id === id)).map(({ id }) => id);
+  section.append(svg, renderProviderLegend(legendHidden));
   return section;
 }
 

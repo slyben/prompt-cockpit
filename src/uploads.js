@@ -26,7 +26,22 @@ export function sanitizeUploadName(name) {
 
 let activeUploads = 0;
 
-function readRawBodyOnce(req, limit, timeoutMs) {
+// How long a rejected upload may keep draining before the socket is cut.
+// Long enough for the route to flush its 413/408, short enough that a
+// multi-GB or trickle upload can't hold the connection open.
+const DRAIN_GRACE_MS = 5000;
+
+// Drain the rest of the body without buffering (so the route can still
+// write its reply), then destroy the request's socket after a grace period.
+function drainThenDestroy(req, graceMs) {
+  if (typeof req.resume === 'function') req.resume();
+  if (typeof req.destroy !== 'function') return;
+  const killer = setTimeout(() => req.destroy(), graceMs);
+  if (killer.unref) killer.unref();
+  if (typeof req.once === 'function') req.once('close', () => clearTimeout(killer));
+}
+
+function readRawBodyOnce(req, limit, timeoutMs, graceMs) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
@@ -44,9 +59,9 @@ function readRawBodyOnce(req, limit, timeoutMs) {
       settled = true;
       chunks.length = 0;
       cleanup();
-      // Let the stream drain without buffering and without destroying the
-      // socket synchronously, so the route can still write its 408 reply.
-      if (typeof req.resume === 'function') req.resume();
+      // Drain without buffering and without destroying the socket
+      // synchronously, so the route can still write its 408 reply.
+      drainThenDestroy(req, graceMs);
       reject(new UploadTimeoutError('upload timed out'));
     }, timeoutMs) : null;
     if (timer?.unref) timer.unref();
@@ -59,9 +74,9 @@ function readRawBodyOnce(req, limit, timeoutMs) {
         settled = true;
         chunks.length = 0;
         cleanup();
-        // Let the stream drain without buffering and without destroying the
-        // socket synchronously, so the route's 413 response can still be written.
-        if (typeof req.resume === 'function') req.resume();
+        // Drain without buffering and without destroying the socket
+        // synchronously, so the route's 413 response can still be written.
+        drainThenDestroy(req, graceMs);
         reject(new UploadTooLargeError(`upload exceeds ${limit / (1024 * 1024)}MB limit`));
         return;
       }
@@ -104,14 +119,14 @@ function readRawBodyOnce(req, limit, timeoutMs) {
 export async function readRawBody(
   req,
   limit = MAX_UPLOAD_BYTES,
-  { timeoutMs = UPLOAD_TIMEOUT_MS, maxConcurrent = MAX_CONCURRENT_UPLOADS } = {},
+  { timeoutMs = UPLOAD_TIMEOUT_MS, maxConcurrent = MAX_CONCURRENT_UPLOADS, drainGraceMs = DRAIN_GRACE_MS } = {},
 ) {
   if (activeUploads >= maxConcurrent) {
     throw new TooManyUploadsError('too many concurrent uploads');
   }
   activeUploads++;
   try {
-    return await readRawBodyOnce(req, limit, timeoutMs);
+    return await readRawBodyOnce(req, limit, timeoutMs, drainGraceMs);
   } finally {
     activeUploads--;
   }
