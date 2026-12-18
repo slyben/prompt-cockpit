@@ -50,6 +50,7 @@ export function initModelPicker({ textarea, dropdown, fetchModels, getCurrentMod
       loaded = await fetchModels();
     } catch (err) {
       if (!open || myGen !== gen) return;
+      open = false; // let the next keystroke retry the fetch
       dropdown.innerHTML = '';
       const errLi = document.createElement('li');
       errLi.className = 'cmd-desc';

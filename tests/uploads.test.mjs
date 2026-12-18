@@ -114,6 +114,26 @@ test('readRawBody drains oversized body via resume() and rejects immediately wit
   assert.equal(body.readableEnded, true);
 });
 
+test('readRawBody destroys an oversized body after the drain grace period instead of reading it forever', async () => {
+  const body = new PassThrough();
+  const closed = new Promise((resolve) => body.once('close', resolve));
+  const pending = readRawBody(body, 10, { drainGraceMs: 30 });
+  body.write(Buffer.alloc(16));
+  await assert.rejects(pending, UploadTooLargeError);
+  assert.equal(body.destroyed, false); // not synchronously: the route still has to write its 413
+  await closed;
+  assert.equal(body.destroyed, true);
+});
+
+test('readRawBody destroys a trickle upload after the drain grace period once it times out', async () => {
+  const stalled = new PassThrough();
+  const closed = new Promise((resolve) => stalled.once('close', resolve));
+  await assert.rejects(readRawBody(stalled, 1024, { timeoutMs: 20, drainGraceMs: 30 }), UploadTimeoutError);
+  assert.equal(stalled.destroyed, false);
+  await closed;
+  assert.equal(stalled.destroyed, true);
+});
+
 test('readRawBody enforces max concurrent uploads cap and releases slots when finished', async () => {
   const streams = Array.from({ length: 4 }, () => new PassThrough());
   const pending = streams.map((s) => readRawBody(s, 1024));

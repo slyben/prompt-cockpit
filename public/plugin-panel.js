@@ -38,17 +38,17 @@ export function initPluginPanel({ listEl, reloadButton, warningEl, fetchPlugins,
 
   if (reloadButton) {
     reloadButton.addEventListener('click', async () => {
-      const myGen = ++activeGen;
+      ++activeGen; // supersede any in-flight refresh's warning update
       pendingCount++;
       reloadButton.disabled = true;
       reloadButton.textContent = 'Reloading…';
       try {
         const result = await reloadPlugins();
-        if (myGen !== activeGen) return;
+        // A completed reload always renders: it is the freshest state, and
+        // a superseding refresh() must not swallow its list or error count.
         panel.render(result.plugins || []);
         applyErrorWarning(result.error_count);
       } catch (err) {
-        if (myGen !== activeGen) return;
         if (warningEl) {
           warningEl.textContent = `Could not reload plugins: ${err.message || err}`;
           warningEl.hidden = false;
