@@ -1,5 +1,5 @@
 import { dayKeyOf, isExpanded, toggle, loadCollapsed, saveCollapsed } from '/home-list.js';
-import { folderLabel, stageProgress, sessionOrdinals } from '/home-format.js';
+import { folderLabel, stageProgress, sessionOrdinals, tildify } from '/home-format.js';
 import { createStageGroup } from '/stage-group.js';
 
 const el = (tag, className, text) => {
@@ -227,7 +227,7 @@ function jobCard(entry, handlers, fold, matches) {
   return li;
 }
 
-export function renderHomeList(listEl, days, handlers = {}, { storage = globalThis.localStorage, now = Date.now(), query = '' } = {}) {
+export function renderHomeList(listEl, days, handlers = {}, { storage = globalThis.localStorage, now = Date.now(), query = '', home = '' } = {}) {
   const terms = query.trim().toLowerCase().split(/\s+/);
   const matches = query.trim() ? fields => {
     const text = fields.join(' ').toLowerCase();
@@ -271,7 +271,7 @@ export function renderHomeList(listEl, days, handlers = {}, { storage = globalTh
       icon.setAttribute('aria-hidden', 'true');
       const content = [icon, el('span', 'home-folder-name', label.name)];
       if (label.worktree) content.push(el('span', 'home-worktree-tag', 'worktree'));
-      if (label.parent) content.push(el('span', 'home-folder-parent', label.parent));
+      if (label.parent) content.push(el('span', 'home-folder-parent', tildify(label.parent, home)));
       content.push(el('span', 'home-count', String(folder.entries.length)));
       const fg = group(folder.collapseKey, 'home-folder', ...content);
       if (label.full) fg.header.title = label.full;

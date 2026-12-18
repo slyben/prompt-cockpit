@@ -2433,6 +2433,17 @@ function refreshTargetLimits() {
 
 let resumableGen = 0;
 let homeHistory = null;
+let homeDir = '';
+// Folder headers show `~/...`; the full path stays in the tooltip.
+fetch('/api/os-defaults')
+  .then((r) => (r.ok ? r.json() : {}))
+  .then((d) => {
+    if (typeof d.home === 'string' && d.home) {
+      homeDir = d.home;
+      showHomeHistory();
+    }
+  })
+  .catch(() => {});
 
 function showHomeHistory() {
   const query = homeSearch.value.trim();
@@ -2441,7 +2452,7 @@ function showHomeHistory() {
     resumeListEl.replaceChildren();
     return;
   }
-  renderHomeList(resumeListEl, homeHistory.days, homeHistory.handlers, { query });
+  renderHomeList(resumeListEl, homeHistory.days, homeHistory.handlers, { query, home: homeDir });
   if (query && !resumeListEl.childElementCount) homeSearchStatus.textContent = 'No matching sessions.';
 }
 homeSearch.addEventListener('input', showHomeHistory);

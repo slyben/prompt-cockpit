@@ -3,11 +3,21 @@
 // greyed-missing behaviour as the Superagent New job dialog's Primary folder
 // (public/superagent-view.js). That dialog still carries its own copy of this
 // wiring; moving it onto this module is a backlog follow-up.
+import { tildify } from '/home-format.js';
 import { nextRecentIndex, opensRecentList, primaryBrowseStart } from '/superagent-new-job.js';
 
 const ICON = '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 7v5l3 2"/></svg>';
 
 let instances = 0;
+
+let homePromise = null;
+function loadHome() {
+  homePromise ??= fetch('/api/os-defaults')
+    .then((r) => (r.ok ? r.json() : {}))
+    .then((d) => (typeof d.home === 'string' ? d.home : ''))
+    .catch(() => '');
+  return homePromise;
+}
 
 // `anchor` is the positioned wrapper (`.sa-recent-anchor`) the list is
 // appended to; `buttonParent` is the row the history button goes into (default:
@@ -19,6 +29,11 @@ export function attachRecentFolders({ input, anchor, buttonParent = null, fetchF
   let open = false;
   let index = -1;
   let ticket = 0;
+  let home = '';
+  loadHome().then((h) => {
+    home = h;
+    if (open) render();
+  });
 
   input.setAttribute('role', 'combobox');
   input.setAttribute('aria-autocomplete', 'none');
@@ -69,7 +84,7 @@ export function attachRecentFolders({ input, anchor, buttonParent = null, fetchF
       folders.forEach((folder, i) => {
         const li = document.createElement('li');
         if (!folder.exists) li.className = 'sa-recent-gone';
-        li.textContent = folder.path;
+        li.textContent = tildify(folder.path, home);
         li.id = `${id}-${i}`;
         li.dataset.index = String(i);
         li.setAttribute('role', 'option');

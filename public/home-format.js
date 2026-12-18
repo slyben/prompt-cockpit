@@ -49,3 +49,19 @@ export function runningDot(state) {
   if (state === 'error') return 'error';
   return 'idle';
 }
+
+// Display-only: `/Users/me/dev/x` -> `~/dev/x`. Handles both separators and
+// Windows' case-insensitive drive/home match; anything outside home is left
+// alone. The input always receives the full path.
+export function tildify(path, home) {
+  if (typeof path !== 'string' || typeof home !== 'string' || !home) return path;
+  const h = home.replace(/[\\/]+$/, '');
+  const winLike = /^[A-Za-z]:|\\/.test(h);
+  const same = (a, b) => (winLike ? a.toLowerCase() === b.toLowerCase() : a === b);
+  if (same(path, h)) return '~';
+  const next = path.charAt(h.length);
+  if (path.length > h.length && (next === '/' || next === '\\') && same(path.slice(0, h.length), h)) {
+    return `~${path.slice(h.length)}`;
+  }
+  return path;
+}
