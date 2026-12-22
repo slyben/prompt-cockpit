@@ -1,9 +1,25 @@
 # Tests
 
-`npm test` runs every `tests/*.test.mjs` file (85+ and growing - see the
-directory listing rather than a hand-maintained list here, which drifted
-stale in an earlier version of this doc) via Node's built-in test runner.
-Fast, free, no network calls, no Claude/Grok/Codex/Antigravity CLI spawned - the
+| Command | Runs |
+|---|---|
+| `npm run test:changed` | the tests your uncommitted files need, or the last commit's when there are none; `npm run test:changed main` compares with a ref |
+| `npm test` | every `tests/*.test.mjs` file except the slow ones |
+| `npm run test:slow` | the slow ones: Superagent tests on real git repos |
+| `npm run test:all` | everything; run it before a release |
+
+`tests/groups.mjs` holds the slow list and the map from source paths to tests.
+A source file in no group gets the whole quick suite, and a new test file is
+quick until it is added to `SLOW`, so nothing is left out by forgetting it.
+`node scripts/test.mjs changed --list` prints the files without running them
+(called directly because PowerShell can swallow npm's `--`).
+
+The commands work the same on Windows. Keep new tests that way: link folders
+with type `'junction'` and files through `helpers/link-outside.mjs` (a file
+symlink needs Developer Mode there), and accept a comma as decimal separator
+in locale-formatted numbers. Sections below that
+say "all in `npm test`" were written before this split: read `npm run test:all`.
+
+All of it uses Node's built-in test runner. Fast, free, no network calls, no Claude/Grok/Codex/Antigravity CLI spawned - the
 registry tests inject a stubbed `startSessionImpl`, and `session.test.mjs`
 injects a stubbed `queryImpl` (same pattern, one level deeper -
 `startSession` now takes it the same way `createSession` takes
@@ -398,12 +414,9 @@ first turn is still running queues it rather than dropping or interleaving it.
 
 ## Process ownership, shutdown, and orphan reaping
 
-**Run the suite as `node --test tests/`.** Node 20's `--test` has no glob
-support, so `package.json`'s `node --test tests/*.test.mjs` only works where
-the *shell* expands the glob (bash/zsh) - in PowerShell or cmd it is passed
-through literally and the runner finds nothing. Naming the directory works
-everywhere; it also picks up `*.test.mjs` only, so the `*.manual.mjs` files
-stay excluded either way. **Never run a `*.manual.mjs` file to "check the
+**Run the suite through the npm scripts.** `scripts/test.mjs` lists the
+`*.test.mjs` files itself, so it needs no shell glob (PowerShell and cmd do not
+expand one) and never picks up a `*.manual.mjs` file. **Never run a `*.manual.mjs` file to "check the
 suite"** - several spawn real, paid CLI sessions.
 
 Four files cover this feature, and the split between them is deliberate:
@@ -1009,7 +1022,7 @@ Not covered (no jsdom), and not yet checked in a browser: the Logs tab re-render
 - `session-registry.test.mjs`: the rate-limit `resetsAt` expectation adds upstream's `AUTO_CONTINUE_BUFFER_MS` (60 s).
 - `markdown.test.mjs`: both sides' tests kept.
 
-Full `npm test` after the merge: 2810 tests, 2799 pass, 7 fail, 4 skipped. All 7 also fail on plain `upstream/main` on the same Windows machine, in a separate worktree: `frontend-panels` stats-panel (the locale prints `$0,07`), `routes-coverage` upload and file-suggestions, `session-titles.test.mjs:297` and `uploads.test.mjs` (symlink creation gives `EPERM` without Developer Mode), the launcher quota endpoint in `server-auth`, and `listResumableSessions skips unreadable transcript files` (expects 1 entry, gets 2; Windows has no unreadable mode).
+Full `npm test` after the merge: 2810 tests, 2799 pass, 7 fail, 4 skipped. All 7 also fail on plain `upstream/main` on the same Windows machine, in a separate worktree: `frontend-panels` stats-panel (the locale prints `$0,07`), `routes-coverage` upload and file-suggestions, `session-titles.test.mjs:297` and `uploads.test.mjs` (symlink creation gives `EPERM` without Developer Mode), the launcher quota endpoint in `server-auth`, and `listResumableSessions skips unreadable transcript files` (expects 1 entry, gets 2; Windows has no unreadable mode). On 2026-12-22 the locale and symlink tests were made portable and the unreadable-file test skips on Windows; the quota test was not looked at on Windows again, and no Windows run has confirmed any of this yet.
 
 Checked in a browser (Playwright against a temp-home Cockpit), before and again after the merge: the pilot form switches from the default to the saved `codex`/`high` once `/api/providers` resolves; a gated pilot moved to another folder shows the confirm dialog naming the new folder; the Logs tab keeps its cached rows when the logs fetch fails; `?attach=` retries once with the saved operator token (401 then 404) and not again; a failed Retry's error stays on its own job and does not land on the job selected meanwhile; Allow once locks both buttons while pending, sends one POST for a double click and unlocks after a failure; the companion block links an `http:` url but not `javascript:`; the stepper's Enter on a focused Back/Next/Edit moves one step and Edit does not submit; and the session page polls `/companion` within a few ms of the `cockpit:capabilities` frame and shows the Companion tab. Before the merge only, the API check that dismissing the gate confirm left the pilot's folder unchanged. Hand-checked with curl after the merge: unparseable JSON to `/api/autopilots` answers 400, and a non-object body to `POST /api/superagent/settings` answers 400 `ERR_INVALID_REQUEST`.
 

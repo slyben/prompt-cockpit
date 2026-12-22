@@ -19,13 +19,13 @@ const NEVER = Object.freeze({ off: 'never', sizedBudgets: false });
 
 const OFF_OK_EFFORTS = new Set(['low', 'medium', 'high']);
 
-// 'anthropic.claude-sonnet-5-5', 'claude-sonnet-5-5[1m]', 'claude-haiku-4-5-20251001',
-// 'claude-opus-4-5@20251101' all reduce to their bare family id.
+// 'anthropic.claude-sonnet-5-5', 'global.anthropic.claude-opus-5-6', 'claude-sonnet-5-5[1m]',
+// 'claude-haiku-4-5-20251001', 'claude-opus-4-5@20251101' all reduce to their bare family id.
 function normalizeModel(model) {
   if (typeof model !== 'string') return '';
   return model
     .toLowerCase()
-    .replace(/^anthropic\./, '')
+    .replace(/^(?:[a-z]+\.)?anthropic\./, '')
     .replace(/\[.*\]$/, '')
     .replace(/@.*$/, '')
     .replace(/-\d{8}$/, '');
@@ -34,7 +34,7 @@ function normalizeModel(model) {
 export function thinkingRulesFor(model) {
   const id = normalizeModel(model);
   if (/^claude-(fable|mythos)-5/.test(id)) return NEVER;
-  if (id === 'claude-opus-5-5') return NEVER;
+  if (id === 'claude-opus-5-5' || id === 'claude-opus-5-6' || id === 'claude-sonnet-5-6') return NEVER;
   if (id === 'claude-opus-5' || id === 'claude-sonnet-5-5') return AT_MOST_HIGH;
   if (id === 'claude-sonnet-5' || id === 'claude-opus-4-8' || id === 'claude-opus-4-7') return ALWAYS_UNSIZED;
   return ALWAYS_SIZED;

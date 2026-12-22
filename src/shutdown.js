@@ -10,6 +10,7 @@
 // the grace period and the idempotence without a real registry or a real
 // process to kill.
 const DEFAULT_GRACE_MS = 3000;
+const POLL_MS = 100;
 
 export function createShutdown({
   registry,
@@ -82,7 +83,22 @@ export function createShutdown({
     // do so before reaching for taskkill. Nothing tracked means nothing to
     // wait for - don't add three seconds to every clean exit.
     if (tracker.list().length > 0) {
-      await sleepImpl(graceMs);
+      // Poll instead of sleeping the full grace: leave the moment every CLI
+      // has released itself, and say what is being waited on, with a
+      // countdown, so a slow Ctrl-C is not a silent hang.
+      const names = tracker.list().map((e) => `${e.provider ?? 'cli'}/${e.pid ?? '?'}`).join(', ');
+      logImpl(`waiting up to ${Math.ceil(graceMs / 1000)}s for ${tracker.list().length} CLI process(es) to exit: ${names}`);
+      let waited = 0;
+      let nextReport = 1000;
+      while (waited < graceMs && tracker.list().length > 0) {
+        const step = Math.min(POLL_MS, graceMs - waited);
+        await sleepImpl(step);
+        waited += step;
+        if (waited >= nextReport && waited < graceMs && tracker.list().length > 0) {
+          logImpl(`  still waiting on ${tracker.list().length} CLI process(es)... ${Math.ceil((graceMs - waited) / 1000)}s left`);
+          nextReport += 1000;
+        }
+      }
       try {
         const killed = await tracker.killTracked({ signal: 'SIGKILL' });
         if (killed.length) {

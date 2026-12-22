@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, rm, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { linkOutsideFile } from './helpers/link-outside.mjs';
 import { Readable } from 'node:stream';
 import { useTestSubscriptionSettings } from './helpers/subscription-settings.mjs';
 
@@ -303,7 +304,7 @@ test('session-actions validation: malformed JSON, model/grok, plugin-enabled, fi
   await mkdir(outside, { recursive: true });
   await writeFile(path.join(cwd, 'ok.txt'), 'hello', 'utf8');
   await writeFile(path.join(outside, 'secret.txt'), 'secret', 'utf8');
-  await symlink(path.join(outside, 'secret.txt'), path.join(cwd, 'leak.txt'));
+  const leak = await linkOutsideFile(path.join(outside, 'secret.txt'), cwd, 'leak');
 
   try {
     let releaseSeed;
@@ -366,7 +367,7 @@ test('session-actions validation: malformed JSON, model/grok, plugin-enabled, fi
     assert.equal(okSize.status, 200);
     assert.deepEqual(okSize.json, { size: 5 });
 
-    const symEscape = await dispatch(router, 'GET', `/api/sessions/${claudeRow.id}/file-size?path=leak.txt`, { headers: claudeAuth });
+    const symEscape = await dispatch(router, 'GET', `/api/sessions/${claudeRow.id}/file-size?path=${leak}`, { headers: claudeAuth });
     assert.equal(symEscape.status, 403);
 
     const lexEscape = await dispatch(router, 'GET', `/api/sessions/${claudeRow.id}/file-size?path=../outside/secret.txt`, { headers: claudeAuth });

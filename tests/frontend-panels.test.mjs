@@ -261,7 +261,7 @@ test('stats-panel formats usage, context bar thresholds, unpriced models, rate l
   );
 
   assert.equal(strip.hidden, false);
-  assert.match(strip.innerHTML, /\$0\.07/);
+  assert.match(strip.innerHTML, /\$0[.,]07/);
   assert.match(strip.innerHTML, /1\.5K in · 2\.5M out/);
   assert.match(strip.innerHTML, /4\.0K cache \(75% hit\)/);
   assert.match(strip.innerHTML, /1 tool/);
@@ -272,7 +272,7 @@ test('stats-panel formats usage, context bar thresholds, unpriced models, rate l
 
   // Yellow and green thresholds.
   panel.update({ costUsd: 0.001, inputTokens: 10, outputTokens: 20 }, { percentage: 55, totalTokens: 55_000, maxTokens: 100_000 });
-  assert.match(strip.innerHTML, /\$0\.01/);
+  assert.match(strip.innerHTML, /\$0[.,]01/);
   assert.match(strip.innerHTML, /class="ctx-yellow"/);
 
   panel.update({ costUsd: Number.NaN, inputTokens: 1, outputTokens: 2 }, { percentage: 20, totalTokens: 20_000, maxTokens: 100_000 });

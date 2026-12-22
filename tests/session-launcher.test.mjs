@@ -146,7 +146,7 @@ test('listAllSessionFiles and listResumableSessions ignore directories named *.j
   }
 });
 
-test('listResumableSessions skips unreadable transcript files without crashing', { skip: process.getuid?.() === 0 }, async () => {
+test('listResumableSessions skips unreadable transcript files without crashing', { skip: process.platform === 'win32' ? 'Windows has no unreadable mode' : process.getuid?.() === 0 }, async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'cockpit-projects-perm-'));
   const dir = path.join(root, '-Users-x-project');
   const unreadable = path.join(dir, '55555555-5555-5555-5555-555555555555.jsonl');

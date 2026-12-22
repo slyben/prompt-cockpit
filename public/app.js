@@ -4,6 +4,7 @@
 import { getOperatorToken, initOperatorGate } from '/operator-auth.js';
 import { renderMessage, resetStreamView, prependHistory, isScrolledToBottom, setAutoCollapsePreviousGroup, setCommandSource } from '/stream-view.js';
 import { initCompose } from '/compose.js';
+import { attachRecentFolders } from '/recent-folder-field.js';
 import { initComposePill } from '/command-pill.js';
 import { initFilePicker } from '/file-picker.js';
 import { initDropTarget } from '/drop-target.js';
@@ -67,7 +68,6 @@ const startModelSelect = document.getElementById('startModelSelect');
 const startEffortSelect = document.getElementById('startEffortSelect');
 const startClaudeEffortSelect = document.getElementById('startClaudeEffortSelect');
 const browseBtn = document.getElementById('browseBtn');
-const recentFoldersSelect = document.getElementById('recentFoldersSelect');
 const resumeListEl = document.getElementById('resumeList');
 const homeSearch = document.getElementById('homeHistorySearch');
 const homeSearchStatus = document.getElementById('homeSearchStatus');
@@ -668,23 +668,18 @@ function rememberRecentFolder(cwd) {
   renderRecentFolders();
 }
 
-function renderRecentFolders() {
-  const list = loadRecentFolders();
-  recentFoldersSelect.innerHTML = '<option value="">🕘</option>';
-  for (const cwd of list) {
-    const opt = document.createElement('option');
-    opt.value = cwd;
-    opt.textContent = cwd;
-    recentFoldersSelect.append(opt);
-  }
-  if (list.length) recentFoldersSelect.setAttribute('data-has-options', '');
-  else recentFoldersSelect.removeAttribute('data-has-options');
-}
-
-recentFoldersSelect.addEventListener('change', () => {
-  if (recentFoldersSelect.value) cwdInput.value = recentFoldersSelect.value;
-  recentFoldersSelect.value = '';
+// A native <select> popup got truncated to a narrow width on macOS, so the
+// launcher uses the same full-width combobox list as the Pilots form. The
+// list is local-only, so every entry counts as existing.
+const recentFoldersField = attachRecentFolders({
+  input: cwdInput,
+  anchor: document.getElementById('cwdAnchor'),
+  fetchFolders: async () => loadRecentFolders().map((path) => ({ path, exists: true })),
 });
+
+function renderRecentFolders() {
+  recentFoldersField.load();
+}
 
 renderRecentFolders();
 
@@ -994,6 +989,31 @@ const dirBrowser = initDirBrowser({
   },
 });
 browseBtn.addEventListener('click', () => dirBrowser.open(cwdInput.value));
+
+// "+ Folder": the CLI's /add-dir for the live session, reusing the launcher's
+// browse dialog with a one-off callback.
+const addDirBtn = document.getElementById('addDirBtn');
+let addedDirectories = [];
+addDirBtn.addEventListener('click', () => {
+  if (!sessionId) return;
+  dirBrowser.open(addedDirectories.at(-1) || '', async (directory) => {
+    try {
+      const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/add-dir`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ directory }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        showNotice(`Could not add folder: ${err.error || res.statusText}`);
+        return;
+      }
+      showNotice(`Added ${directory} for this session.`);
+    } catch (err) {
+      showNotice(`Could not add folder: ${err.message || err}`);
+    }
+  });
+});
 
 diffBtn.addEventListener('click', () => {
   if (!sessionId) return;
@@ -1480,6 +1500,7 @@ function returnToLauncher() {
   setLiveWorker(false);
   document.body.dataset.screen = 'launcher';
   autoContinueLabel.hidden = true;
+  addDirBtn.hidden = true;
   rateLimitBanner.hidden = true;
   loadHistoryBar.hidden = true;
   loadHistoryBtn.disabled = false;
@@ -2438,6 +2459,17 @@ function refreshTargetLimits() {
 
 let resumableGen = 0;
 let homeHistory = null;
+let homeDir = '';
+// Folder headers show `~/...`; the full path stays in the tooltip.
+fetch('/api/os-defaults')
+  .then((r) => (r.ok ? r.json() : {}))
+  .then((d) => {
+    if (typeof d.home === 'string' && d.home) {
+      homeDir = d.home;
+      showHomeHistory();
+    }
+  })
+  .catch(() => {});
 
 function showHomeHistory() {
   const query = homeSearch.value.trim();
@@ -2446,7 +2478,7 @@ function showHomeHistory() {
     resumeListEl.replaceChildren();
     return;
   }
-  renderHomeList(resumeListEl, homeHistory.days, homeHistory.handlers, { query });
+  renderHomeList(resumeListEl, homeHistory.days, homeHistory.handlers, { query, home: homeDir });
   if (query && !resumeListEl.childElementCount) homeSearchStatus.textContent = 'No matching sessions.';
 }
 homeSearch.addEventListener('input', showHomeHistory);
@@ -3341,6 +3373,11 @@ function applySession(session) {
     if (projectApprovalOption.hidden && alwaysAllowScope.value === 'project') alwaysAllowScope.value = '';
   }
   autoContinueLabel.hidden = caps.autoContinue !== true;
+  addDirBtn.hidden = caps.addDirectories !== true;
+  addedDirectories = Array.isArray(session.addedDirectories) ? session.addedDirectories : [];
+  addDirBtn.title = addedDirectories.length
+    ? `Added this session:\n${addedDirectories.join('\n')}`
+    : 'Let this session read and edit another folder (this session only)';
   const thinkingGroup = document.getElementById('thinkingControlsGroup');
   if (thinkingGroup) thinkingGroup.hidden = caps.thinkingBudget !== true;
   const effortGroup = document.getElementById('effortControlsGroup');

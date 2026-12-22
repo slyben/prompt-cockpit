@@ -136,7 +136,7 @@ export function registerSystemRoutes(router) {
     return respondJson(res, 200, { secret: regenerateHandshakeSecret() });
   });
   router.get('/api/os-defaults', async (req, res) => {
-    return respondJson(res, 200, { screenshotDir: defaultScreenshotDir() });
+    return respondJson(res, 200, { screenshotDir: defaultScreenshotDir(), home: os.homedir() });
   });
 
   // Checked once at process launch (see provider-availability.js's cache) -

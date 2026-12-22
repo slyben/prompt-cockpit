@@ -1202,6 +1202,26 @@ test('setMaxThinkingTokens calls through to the SDK, updates the row, and broadc
   assert.equal(ws.sent.find((m) => m.type === 'cockpit:state').session.maxThinkingTokens, null);
 });
 
+test('addDirectory sends the full list through applyFlagSettings, dedupes, and broadcasts', async () => {
+  registry._reset();
+  const startSessionImpl = fakeStartSession();
+  const row = registry.createSession({ cwd: '/tmp', startSessionImpl });
+  const ws = fakeWs();
+  registry.attachClient(row.id, ws);
+  ws.sent = [];
+
+  assert.deepEqual(await registry.addDirectory(row.id, '/a'), ['/a']);
+  assert.deepEqual(startSessionImpl.lastFlagSettings, { permissions: { additionalDirectories: ['/a'] } });
+  assert.deepEqual(ws.sent.find((m) => m.type === 'cockpit:state').session.addedDirectories, ['/a']);
+
+  assert.deepEqual(await registry.addDirectory(row.id, '/b'), ['/a', '/b']);
+  assert.deepEqual(startSessionImpl.lastFlagSettings, { permissions: { additionalDirectories: ['/a', '/b'] } });
+
+  startSessionImpl.lastFlagSettings = null;
+  assert.deepEqual(await registry.addDirectory(row.id, '/a'), ['/a', '/b']);
+  assert.equal(startSessionImpl.lastFlagSettings, null, 'a duplicate must not call the SDK again');
+});
+
 test('toggleMcpServer calls through to the SDK and broadcasts to connected tabs', async () => {
   registry._reset();
   const startSessionImpl = fakeStartSession();

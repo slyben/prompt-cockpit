@@ -14,6 +14,18 @@ process.env.GIT_CONFIG_GLOBAL = os.devNull;
 process.env.GIT_CONFIG_NOSYSTEM = '1';
 process.env.XDG_CONFIG_HOME = mkdtempSync(path.join(os.tmpdir(), 'sa-xdg-'));
 
+// macOS's /usr/bin/git is an xcrun shim that costs about 20ms more per call than
+// the git it starts, and these tests make thousands of calls. Put the real one
+// first; without xcrun, or with another git ahead of the shim, change nothing.
+if (process.platform === 'darwin') {
+  try {
+    const run = (cmd, ...args) => execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    if (run('/usr/bin/which', 'git') === '/usr/bin/git') {
+      process.env.PATH = `${path.dirname(run('/usr/bin/xcrun', '-f', 'git'))}${path.delimiter}${process.env.PATH}`;
+    }
+  } catch { /* keep the git on PATH */ }
+}
+
 export const T0 = 1_000_000;
 export const MIN = 60_000;
 

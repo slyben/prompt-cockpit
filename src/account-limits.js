@@ -57,7 +57,7 @@ async function doFetch(claudeBin, execFileImpl, subscription) {
       // tmpdir, not process.cwd() - this is an account-level query, not
       // project-scoped, and running it from a real project dir would pull
       // in that project's CLAUDE.md/hooks for no benefit, just latency.
-      { cwd: tmpdir(), env: claudeSubscriptionEnv(subscription), timeout: TIMEOUT_MS, maxBuffer: 1024 * 1024 },
+      { cwd: tmpdir(), env: claudeSubscriptionEnv(subscription), timeout: TIMEOUT_MS, maxBuffer: 1024 * 1024, windowsHide: true },
     ));
   } catch (err) {
     // execFile throws on non-zero exit or timeout - surface stderr (or the

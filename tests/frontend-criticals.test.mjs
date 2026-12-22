@@ -1030,6 +1030,7 @@ test('app.js returnToLauncher clears stale session UI and re-hides session setti
       querySelectorAll: () => [mcpTab, pluginsTab],
     },
     autoContinueLabel: { hidden: false },
+    addDirBtn: { hidden: false },
     rateLimitBanner: { hidden: false },
     loadHistoryBar: { hidden: false },
     loadHistoryBtn: { disabled: true, textContent: 'Loading...' },
@@ -1189,6 +1190,7 @@ test('app.js applyModelBadge and MCP/Plugin notes are driven by capabilities rat
     rewindIncludesSelectedTurn: false,
     alwaysAllowScope: { querySelector: () => null, value: '' },
     autoContinueLabel: { hidden: true },
+    addDirBtn: { hidden: true, title: '' },
     document: {
       getElementById: (id) => ({ mcpProviderNote: mcpNote, pluginProviderNote: pluginNote })[id] || null,
       querySelectorAll: () => [],

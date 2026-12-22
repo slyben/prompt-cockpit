@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { folderLabel, jobNeedsYou, stageProgress, sessionOrdinals, providerPickerKind, runningDot } from '../public/home-format.js';
+import { folderLabel, jobNeedsYou, stageProgress, sessionOrdinals, providerPickerKind, runningDot, tildify } from '../public/home-format.js';
+
+test('tildify replaces the home prefix on macOS, Linux and Windows paths', () => {
+  assert.equal(tildify('/Users/b/dev/x', '/Users/b'), '~/dev/x');
+  assert.equal(tildify('/home/u/p', '/home/u/'), '~/p');
+  assert.equal(tildify('/Users/b', '/Users/b'), '~');
+  assert.equal(tildify('C:\\Users\\B\\dev', 'c:\\users\\b'), '~\\dev');
+  assert.equal(tildify('/Users/bob/x', '/Users/b'), '/Users/bob/x');
+  assert.equal(tildify('/opt/x', '/home/u'), '/opt/x');
+  assert.equal(tildify('/opt/x', ''), '/opt/x');
+});
 
 test('folderLabel splits last segment, trims trailing separators', () => {
   assert.deepEqual(folderLabel('C:\\workspace\\git\\app\\'), { name: 'app', parent: 'C:\\workspace\\git', worktree: false, full: 'C:\\workspace\\git\\app\\' });

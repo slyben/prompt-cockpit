@@ -39,47 +39,31 @@
     animation: cwd-missing-blink 280ms ease-in-out 2;
   }
   #browseBtn { padding: 7px 12px; font-size: 13px; white-space: nowrap; }
-  #recentFoldersSelect {
-    flex: none;
-    width: 36px;
-    height: 34px;
-    padding: 0;
-    background: var(--bg);
-    border: 1px solid var(--border);
-    color: var(--text);
-    border-radius: 6px;
-    font-size: 14px;
-    text-align: center;
-    text-align-last: center;
-    appearance: none;
-    cursor: pointer;
-  }
-  #recentFoldersSelect option { text-align: left; background: var(--panel); }
-  #recentFoldersSelect:not([data-has-options]) { display: none; }
+  #launcher .cwd-row .sa-recent-list { top: calc(100% + 2px); }
 
   #launcher .start-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; margin-top: 10px; }
   #launcher .start-setting { display: grid; gap: 3px; color: var(--muted); font-size: 12px; }
   #launcher .start-setting:has(select[hidden]) { display: none; }
   #startProviderToggle {
     display: flex;
-    flex: none;
-    overflow: hidden;
-    border: 1px solid var(--border);
-    border-radius: 6px;
+    flex-wrap: wrap;
+    flex: 1 1 100%;
+    gap: 6px;
   }
   #startProviderToggle[hidden] { display: none; }
   #startProviderToggle [role=radio] {
+    flex: 1 1 100%;
+    text-align: left;
     padding: 5px 10px;
     background: var(--bg);
-    border: none;
-    border-right: 1px solid var(--border);
+    border: 1px solid var(--border);
+    border-radius: 6px;
     color: var(--muted);
     font: inherit;
     font-size: 12px;
     white-space: nowrap;
     cursor: pointer;
   }
-  #startProviderToggle [role=radio]:last-child { border-right: none; }
   #startProviderToggle [role=radio]:hover { color: var(--text); }
   #startProviderToggle [role=radio][aria-checked=true] {
     color: var(--text);
@@ -150,11 +134,11 @@
   #resumeList .home-day > .home-group-header::after { content: ''; flex: 1; height: 1px; background: color-mix(in srgb, var(--border) 65%, transparent); }
   #resumeList .home-day > .home-children { padding-left: 12px; }
   #resumeList .home-folder + .home-folder { margin-top: 8px; }
-  #resumeList .home-folder > .home-group-header { font-weight: 600; }
+  #resumeList .home-folder > .home-group-header { flex-wrap: wrap; font-weight: 600; }
   #resumeList .home-folder-icon { flex: none; position: relative; width: 14px; height: 10px; border: 1px solid var(--muted); border-radius: 2px; }
   #resumeList .home-folder-icon::before { content: ''; position: absolute; left: 0; top: -4px; width: 6px; height: 3px; border: 1px solid var(--muted); border-bottom: 0; border-radius: 2px 2px 0 0; }
   #resumeList .home-folder-name { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #resumeList .home-folder-parent { flex: 1 1 0; min-width: 0; color: var(--muted); font-size: 12px; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #resumeList .home-folder-parent { flex: 1 1 100%; order: 10; margin-left: 20px; min-width: 0; color: var(--muted); font-size: 12px; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #resumeList .home-worktree-tag { flex: none; padding: 0 6px; border: 1px dashed var(--border); border-radius: 999px; color: var(--muted); font-size: 10px; font-weight: 600; }
   #resumeList .home-folder > .home-children { margin-left: 10px; padding-left: 6px; border-left: 1px solid var(--border); }
 

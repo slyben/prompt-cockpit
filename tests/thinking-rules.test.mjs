@@ -11,6 +11,8 @@ test('rules by model family', () => {
     ['claude-sonnet-5-5', 'atMostHigh', false],
     ['claude-opus-5', 'atMostHigh', false],
     ['claude-opus-5-5', 'never', false],
+    ['claude-opus-5-6', 'never', false],
+    ['claude-sonnet-5-6', 'never', false],
     ['claude-fable-5-1', 'never', false],
     ['claude-fable-5', 'never', false],
     ['claude-mythos-5-1', 'never', false],
@@ -32,6 +34,8 @@ test('id decorations do not change the family', () => {
   assert.equal(thinkingRulesFor('anthropic.claude-sonnet-5-5').off, 'atMostHigh');
   assert.equal(thinkingRulesFor('claude-sonnet-5-5[1m]').off, 'atMostHigh');
   assert.equal(thinkingRulesFor('CLAUDE-OPUS-5-5').off, 'never');
+  assert.equal(thinkingRulesFor('global.anthropic.claude-opus-5-6').off, 'never');
+  assert.equal(thinkingRulesFor('us.anthropic.claude-sonnet-5-6').off, 'never');
   // claude-opus-5 must not swallow claude-opus-5-5.
   assert.equal(thinkingRulesFor('claude-opus-5').off, 'atMostHigh');
   assert.equal(thinkingRulesFor('claude-opus-5-5').off, 'never');

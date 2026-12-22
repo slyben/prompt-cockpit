@@ -42,6 +42,7 @@
     <label id="autoContinueLabel" class="session-chrome" hidden title="When the plan usage limit rejects a turn, automatically send Continue once it resets">
       <input type="checkbox" id="autoContinueBtn" /> Auto-continue
     </label>
+    <button type="button" id="addDirBtn" class="btn session-chrome" hidden title="Let this session read and edit another folder (this session only)">+ Folder</button>
     <button type="button" id="diffBtn" class="btn session-chrome" title="View uncommitted changes in the workspace">Diff</button>
     <button type="button" id="sessionCountBtn" class="btn" title="All sessions on this server">… sessions</button>
     <button type="button" id="newSessionTabBtn" class="btn" title="Open a new tab to start another session">+ New tab</button>
@@ -66,12 +67,8 @@
     <form id="launcherForm" class="start-panel">
       <span id="startSubscriptionError" class="subscription-error" role="alert" hidden></span>
       <label class="start-label" for="cwdInput">Project folder</label>
-      <div class="cwd-row">
-        <input id="cwdInput" type="text" placeholder="/path/to/project" />
-        <label class="visually-hidden" for="recentFoldersSelect">Recent folders</label>
-        <select id="recentFoldersSelect" title="Pre-fill from a recently used folder">
-          <option value="">🕘</option>
-        </select>
+      <div class="cwd-row sa-recent-anchor" id="cwdAnchor">
+        <input id="cwdInput" type="text" placeholder="/path/to/project" autocomplete="off" spellcheck="false" />
         <button type="button" id="browseBtn" class="btn" title="Browse for a project folder">Browse</button>
         <button type="submit" id="startBtn" class="btn btn-primary" title="Start a new session">Start →</button>
       </div>

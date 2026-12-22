@@ -96,6 +96,7 @@ Tabs using different providers can run at the same time. A session keeps the pro
 - **Mode cycle** (Shift+Tab on the compose box, or the mode control) - default / plan / accept-edits and the rest of the CLI's modes.
 - **Rewind** on a user turn - opens a new session forked at that point. The original stays. Claude can also revert files when this process started the session fresh. Grok is conversation-only (files on disk stay as they are). Codex forks through the selected completed turn, including its response; files on disk stay as they are. Codex requires a CLI with `thread/fork.lastTurnId` support. Antigravity sessions do not support rewind.
 - **`@`** in the compose box - file autocomplete in the project.
+- **+ Folder** (Claude only) - the header button lets the running session read and edit another folder. It lasts for that session only.
 - **Cost strip** - spend, tokens in/out, cache hit rate, context used. Grok, Codex, and Antigravity have an effort picker instead of Claude's thinking-token budget.
 - **Diff** - the header button shows uncommitted workspace changes in the detail pane's Changes tab. Click a line number (Shift-click for a range), then **Add to prompt** to quote those lines in your next message.
 - **Plan usage** - the header button shows each account's 5-hour and weekly quota where the provider reports it, one row per account, with reset times and a countdown (hover for the full date). A vertical tick on each bar shows how much of the window has elapsed: a fill left of it is under an even pace (hover the bar for the position). Quotas are re-read every 5 minutes while the tab is open; **Refresh** reads them again sooner. Each row also has a small chart of the requests over the last 7 days (today on the right), counted from local session files (this machine only).
@@ -112,7 +113,7 @@ Settings (gear) covers MCP servers, plugins, permission rules, and UI prefs. On 
 
 ## Status
 
-MVP1-MVP5 shipped (session in a browser, plan/rewind/`@`/diffs, reconnect, live stats, Grok backend, cross-session `/ask`). Codex is a full third provider as of 0.1.7: rewind, native MCP and plugin controls, live model discovery, and plan quota all work, and its remaining gaps (thinking budget, project-scoped always-allow) are ones the CLI itself does not offer. 0.2.1 adds multiple Claude accounts and Claude/Codex quota in the launcher. 0.4.0 adds Antigravity as the fourth provider, over `agy acp`; it has no rewind, thinking budget, or project-scoped always-allow. MVP6-MVP7 (Windows-hosted sessions over SSH, phone approvals) are not started. 0.5.0 adds Auto-pilot (scheduled unattended sessions) and the Superagent view (both below), a new home page, and a broad security and reliability hardening pass.
+MVP1-MVP5 shipped (session in a browser, plan/rewind/`@`/diffs, reconnect, live stats, Grok backend, cross-session `/ask`). Codex is a full third provider as of 0.1.7: rewind, native MCP and plugin controls, live model discovery, and plan quota all work, and its remaining gaps (thinking budget, project-scoped always-allow) are ones the CLI itself does not offer. 0.2.1 adds multiple Claude accounts and Claude/Codex quota in the launcher. 0.4.0 adds Antigravity as the fourth provider, over `agy acp`; it has no rewind, thinking budget, or project-scoped always-allow. MVP6-MVP7 (Windows-hosted sessions over SSH, phone approvals) are not started. 0.5.0 adds Auto-pilot (scheduled unattended sessions) and the Superagent view (both below), a new home page, and a broad security and reliability hardening pass. 0.5.1 adds extra folders for a running Claude session, Opus 5.6 and Sonnet 5.6 support, and a clearer launcher.
 
 **Auto-pilot** (scheduled unattended sessions). A pilot is a saved configuration
 plus a schedule; each firing starts a *new* session in a configured folder,
@@ -163,7 +164,7 @@ unsupervised writes to real repositories. Run-now, the run log, the visible
 pane and the failure auto-disable are the mitigations; the git-commit-guard
 covers only its own narrow case.
 
-See `tests/README.md` for automated vs hand-verified coverage, and `backlog.md` for open follow-ups.
+`npm run test:changed` runs the tests your changes need, `npm test` the quick suite, and `npm run test:all` everything. See `tests/README.md` for automated vs hand-verified coverage, and `backlog.md` for open follow-ups.
 
 ## Superagent view (Plan 6)
 
