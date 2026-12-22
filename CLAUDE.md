@@ -11,7 +11,9 @@ Prompt Cockpit: a local browser UI for driving a Claude Code, Grok, Codex, or An
 ```
 npm install       # first time only
 npm start          # runs src/server.js, http://localhost:4317 (PORT env overrides)
-npm test           # node --test tests/*.test.mjs - fast, no network, no CLI spawned
+npm run test:changed   # only the tests the uncommitted files need (map: tests/groups.mjs) - the default while working
+npm test           # every tests/*.test.mjs except the slow ones - no network, no CLI spawned
+npm run test:slow  # the slow Superagent tests on real git repos; test:all runs everything, before a release
 node --test tests/session.test.mjs          # run a single test file
 node tests/integration.manual.mjs           # NOT part of npm test - spawns a real Haiku session via the SDK, costs a few cents, ~10-20s. Run by hand after touching src/session.js.
 ```
