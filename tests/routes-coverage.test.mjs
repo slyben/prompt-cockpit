@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events';
 import { mkdtemp, mkdir, writeFile, readFile, symlink, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { linkOutsideFile } from './helpers/link-outside.mjs';
 import { createRouter } from '../src/router.js';
 import { registerSessionActionRoutes } from '../src/routes/session-actions.js';
 import { registerSessionRoutes } from '../src/routes/sessions.js';
@@ -208,7 +209,7 @@ test('POST /api/sessions/:id/upload enforces session auth, size limits, empty bo
 
   const escapeProject = path.join(rootDir, 'escape-upload-proj');
   await mkdir(escapeProject, { recursive: true });
-  await symlink(outsideDir, path.join(escapeProject, '.claude'));
+  await symlink(outsideDir, path.join(escapeProject, '.claude'), 'junction');
   const escapeRow = registry.createSession({
     cwd: escapeProject,
     startSessionImpl: fakeStartSession(),
@@ -536,7 +537,7 @@ test('GET /api/sessions/:id/file-suggestions and file-size return suggestions an
   await mkdir(extraDir, { recursive: true });
   await writeFile(path.join(fsProj, 'src', 'alpha.js'), 'console.log(1);\n');
   await writeFile(path.join(extraDir, 'capture-alpha.png'), 'png');
-  await symlink(path.join(outsideDir, 'secret.txt'), path.join(fsProj, 'escape-link.txt'));
+  const escapeLink = await linkOutsideFile(path.join(outsideDir, 'secret.txt'), fsProj, 'escape-link');
 
   const { row } = makeLiveSession({ cwd: fsProj });
 
@@ -611,7 +612,7 @@ test('GET /api/sessions/:id/file-suggestions and file-size return suggestions an
 
   const symlinkEscape = await dispatch(
     'GET',
-    `/api/sessions/${row.id}/file-size?path=escape-link.txt`,
+    `/api/sessions/${row.id}/file-size?path=${escapeLink}`,
     { token: row.token },
   );
   assert.equal(symlinkEscape.status, 403);

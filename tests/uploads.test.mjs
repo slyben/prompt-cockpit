@@ -72,8 +72,8 @@ test('saveUpload rejects symlink escapes in .claude or .claude/cockpit-uploads',
     await fs.mkdir(path.join(cwd1, '.claude'), { recursive: true });
     await fs.mkdir(cwd2, { recursive: true });
     await fs.mkdir(outside, { recursive: true });
-    await fs.symlink(outside, path.join(cwd1, '.claude', 'cockpit-uploads'));
-    await fs.symlink(outside, path.join(cwd2, '.claude'));
+    await fs.symlink(outside, path.join(cwd1, '.claude', 'cockpit-uploads'), 'junction');
+    await fs.symlink(outside, path.join(cwd2, '.claude'), 'junction');
 
     await assert.rejects(saveUpload(cwd1, 'evil.png', Buffer.from('x'), 1), UploadPathError);
     await assert.rejects(saveUpload(cwd2, 'evil.png', Buffer.from('x'), 2), UploadPathError);
