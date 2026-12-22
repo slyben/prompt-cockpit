@@ -2,6 +2,23 @@
 
 All notable changes to this project are documented here.
 
+## [0.5.1]
+- Sessions: the + Folder button lets a running Claude session read and edit
+  another folder, for that session only
+- Pricing: Claude Opus 5.6, Claude Sonnet 5.6 and Gemini Helium added
+- Thinking: Opus 5.6 and Sonnet 5.6 always think, so Off is no longer offered
+  for them; Bedrock ids with a region prefix follow the same rules
+- Launcher: recent folders open in a full-width list that shows the whole path,
+  agents and accounts are stacked in full-width rows, and browser autofill no
+  longer covers the project folder field
+- Folders: your home folder shows as ~ in recent folders and on the home page
+- Shutdown: Ctrl-C names the processes it is waiting for, with a countdown, and
+  exits as soon as they are gone
+- Windows: checking Claude usage no longer opens a console window
+- Tests: `npm test` leaves out the slow Superagent tests; `test:changed` runs
+  only what your changes need, `test:slow` the slow ones, `test:all` everything
+- Dependencies: Claude Agent SDK 0.3.355
+
 ## [0.5.0]
 - Auto-pilot: scheduled unattended sessions, with a Pilots and Logs pane, a daily spend cap and failure back-off
 - Superagent: a tab that runs a job (brainstorm, spec, plan, implement, test) through a workflow in git worktrees, with Automatic, Semi-Automatic and Guided modes, templates, attachments and merge on accept
