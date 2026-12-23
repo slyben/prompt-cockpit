@@ -128,12 +128,14 @@ test('updateReport lists an update command, up-to-date tools and failed checks',
     codex: async () => ({ label: 'Codex', current: '2.0.0', latest: '2.0.0' }),
     grok: async () => { throw new Error('offline'); },
     antigravity: async () => ({ label: 'Antigravity CLI', current: '1.5.26', latest: '1.5.26' }),
+    vibe: async () => ({ label: 'Mistral Vibe CLI', current: '3.2.9', latest: '3.2.9' }),
   };
   assert.deepEqual(await updateReport({ probes }), [
     'SDK: an update is available (1.0.0 -> 1.1.0). To update, run: do-update\n  Then restart.',
     'Codex: up to date (2.0.0)',
     'grok: could not check (offline)',
     'Antigravity CLI: up to date (1.5.26)',
+    'Mistral Vibe CLI: up to date (3.2.9)',
   ]);
 });
 
@@ -144,6 +146,7 @@ test('updateReport leaves out a CLI that is not installed', async () => {
     codex: missing,
     grok: missing,
     antigravity: missing,
+    vibe: missing,
   };
   assert.deepEqual(await updateReport({ probes }), ['SDK: up to date (1.0.0)']);
 });
@@ -182,6 +185,7 @@ test('built-in grok and claude probes reject null, array, and primitive JSON cle
         resolveSpawn: async () => { throw Object.assign(new Error('missing'), { code: 'ENOENT' }); },
         runGrok: async () => grokPayload,
         runAntigravity: async () => { throw Object.assign(new Error('missing'), { code: 'ENOENT' }); },
+        runVibe: async () => { throw Object.assign(new Error('missing'), { code: 'ENOENT' }); },
       },
     });
     assert.ok(report.some((line) => line.startsWith('claude: could not check (')));
@@ -213,7 +217,27 @@ test('built-in grok and claude probes reject null, array, and primitive JSON cle
       resolveSpawn: async () => { throw Object.assign(new Error('missing'), { code: 'ENOENT' }); },
       runGrok: async () => { throw Object.assign(new Error('missing'), { code: 'ENOENT' }); },
       runAntigravity: async () => { throw Object.assign(new Error('missing'), { code: 'ENOENT' }); },
+      runVibe: async () => { throw Object.assign(new Error('missing'), { code: 'ENOENT' }); },
     },
   });
   assert.deepEqual(reportFromNullRegistry, ['claude: could not check (npm registry returned no version for @anthropic-ai/claude-agent-sdk)']);
+});
+
+test('built-in vibe probe compares the installed CLI with the latest PyPI release', async () => {
+  const urls = [];
+  const checker = createUpdateChecker({
+    store: memoryStore(),
+    deps: {
+      runVibe: async () => 'vibe 3.2.9\n',
+      fetchImpl: async (url) => {
+        urls.push(url);
+        return { ok: true, json: async () => ({ info: { version: '3.3.0' } }) };
+      },
+    },
+  });
+  const update = await checker.check('vibe');
+  assert.equal(update?.current, '3.2.9');
+  assert.equal(update.latest, '3.3.0');
+  assert.equal(update.command, 'vibe update');
+  assert.deepEqual(urls, ['https://pypi.org/pypi/mistral-vibe/json']);
 });

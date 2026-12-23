@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { resolveCodexSpawnAsync } from './codex-app-server.js';
 import { runGrokCommand, parseJsonOutput } from './grok-cli.js';
 import { runAntigravityCommand } from './antigravity-cli.js';
+import { runVibeCommand } from './vibe-cli.js';
 import { readServerSettings, updateServerSettings } from './server-settings.js';
 
 export const NOTIFY_INTERVAL_MS = 4 * 60 * 60 * 1000;
@@ -25,9 +26,10 @@ export const CHECK_CACHE_MS = 30 * 60 * 1000;
 const NETWORK_TIMEOUT_MS = 5000;
 const SDK_PACKAGE = '@anthropic-ai/claude-agent-sdk';
 const CODEX_PACKAGE = '@openai/codex';
+const VIBE_PACKAGE = 'mistral-vibe'; // on PyPI, not npm
 const REPO_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-export const UPDATE_CHECK_TOOLS = ['claude', 'codex', 'grok', 'antigravity'];
+export const UPDATE_CHECK_TOOLS = ['claude', 'codex', 'grok', 'antigravity', 'vibe'];
 
 const VERSION_RE = /\d+\.\d+\.\d+/;
 
@@ -54,6 +56,17 @@ async function latestFromRegistry(pkg, { fetchImpl = fetch } = {}) {
   const data = await res.json();
   const version = data && typeof data === 'object' && !Array.isArray(data) ? data.version : undefined;
   if (!version) throw new Error(`npm registry returned no version for ${pkg}`);
+  return version;
+}
+
+async function latestFromPyPI(pkg, { fetchImpl = fetch } = {}) {
+  const res = await fetchImpl(`https://pypi.org/pypi/${pkg}/json`, {
+    headers: { accept: 'application/json' },
+    signal: AbortSignal.timeout(NETWORK_TIMEOUT_MS),
+  });
+  if (!res.ok) throw new Error(`PyPI ${res.status} for ${pkg}`);
+  const version = (await res.json())?.info?.version;
+  if (!version) throw new Error(`PyPI returned no version for ${pkg}`);
   return version;
 }
 
@@ -129,6 +142,18 @@ const PROBES = {
       command: 'agy update',
       note: 'New Antigravity tabs pick it up; open tabs keep the old version.',
       label: 'Antigravity CLI',
+    };
+  },
+  vibe: async ({ runVibe = runVibeCommand, fetchImpl } = {}) => {
+    const out = await runVibe(['--version'], { timeoutMs: NETWORK_TIMEOUT_MS });
+    const match = String(out || '').match(VERSION_RE);
+    if (!match) throw new Error('vibe --version printed no version');
+    return {
+      current: match[0],
+      latest: await latestFromPyPI(VIBE_PACKAGE, { fetchImpl }),
+      command: 'vibe update',
+      note: 'New Mistral Vibe tabs pick it up; open tabs keep the old version.',
+      label: 'Mistral Vibe CLI',
     };
   },
 };

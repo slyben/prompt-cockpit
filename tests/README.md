@@ -1132,7 +1132,7 @@ Checked in a browser (Playwright against a temp-home Cockpit), before and again 
   `.meta.json` and malformed JSONL filtering).
 - `update-check.test.mjs` covers version comparison, 4h quiet-window caching,
   snooze persistence, concurrent `check()` sharing, and non-object JSON probe
-  rejection.
+  rejection, and the Mistral Vibe probe (installed CLI vs PyPI).
 
 ## Frontend criticals & panels (DOM stub)
 
