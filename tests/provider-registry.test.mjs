@@ -22,7 +22,7 @@ test('provider parsing defaults only when omitted and rejects an explicit unknow
 
 test('descriptors own launch, history, and capability metadata', () => {
   const ids = listProviders().map(({ id }) => id);
-  assert.deepEqual(ids, ['claude', 'grok', 'codex', 'antigravity']);
+  assert.deepEqual(ids, ['claude', 'grok', 'codex', 'antigravity', 'vibe']);
 
   const claude = getProvider('claude');
   const grok = getProvider('grok');
@@ -101,6 +101,27 @@ test('descriptors own launch, history, and capability metadata', () => {
     accountLimits: true,
     effortOptions: antigravity.effortOptions,
   });
+
+  const vibe = getProvider('vibe');
+  assert.equal(typeof vibe.startSession, 'function');
+  assert.equal(typeof vibe.listResumableSessions, 'function');
+  assert.equal(typeof vibe.fetchHistory, 'function');
+  assert.equal(typeof vibe.listModels, 'function');
+  assert.equal(vibe.capabilities.conversationFork, false);
+  assert.equal(vibe.capabilities.autoContinue, false);
+  assert.equal(vibe.capabilities.projectPersistentApprovals, false);
+  assert.equal(vibe.capabilities.rateLimitEvents, false);
+  assert.equal(vibe.capabilities.pluginToggleViaHandle, true);
+  assert.equal(vibe.capabilities.pluginToggleViaFile, false);
+  assert.equal(vibe.capabilities.mcpToggle, true);
+  assert.equal(vibe.capabilities.effort, true);
+  assert.equal(vibe.capabilities.thinkingBudget, false);
+  // No headless quota source on vibe 3.2.9: no accountLimits advertised.
+  assert.deepEqual(providerDetails('vibe').launch, {
+    efforts: vibe.efforts,
+    dynamicModels: true,
+    effortOptions: vibe.effortOptions,
+  });
 });
 
 test('codex.resolveEfforts narrows to the current model\'s supported values, falling back to the static list', async () => {
@@ -140,6 +161,43 @@ test('codex.resolveEfforts narrows to the current model\'s supported values, fal
   const fetchFails = await codex.resolveEfforts({
     model: 'gpt-5-codex',
     handle: { query: { supportedModels: async () => { throw new Error('app-server unreachable'); } } },
+  });
+  assert.equal(fetchFails, null);
+});
+
+test('vibe.resolveEfforts narrows to the current model\'s thinking levels, falling back to the superset', async () => {
+  const vibe = getProvider('vibe');
+
+  const modelSpecific = await vibe.resolveEfforts({
+    model: 'mistral-large-4-0',
+    handle: { query: { supportedModels: async () => [
+      { value: 'mistral-large-4-0', resolvedModel: 'mistral-large-4-0', supportedEfforts: ['low', 'medium', 'high'] },
+      { value: 'mistral-5-0-flash', resolvedModel: 'mistral-5-0-flash', supportedEfforts: ['low', 'high', 'max'] },
+    ] } },
+  });
+  assert.deepEqual(modelSpecific, ['low', 'medium', 'high']);
+
+  // No model picked: the first catalog entry (the session's current model)
+  // decides, like the launcher's default.
+  const defaultModel = await vibe.resolveEfforts({
+    model: null,
+    handle: { query: { supportedModels: async () => [
+      { value: 'mistral-5-0-flash', supportedEfforts: ['off', 'low', 'high', 'max'] },
+    ] } },
+  });
+  assert.deepEqual(defaultModel, ['off', 'low', 'high', 'max']);
+
+  // A model without a thinking_levels annotation falls back to the superset.
+  const noAnnotation = await vibe.resolveEfforts({
+    model: 'brand-new-model',
+    handle: { query: { supportedModels: async () => [{ value: 'brand-new-model', supportedEfforts: null }] } },
+  });
+  assert.deepEqual(noAnnotation, vibe.efforts);
+
+  // A catalog fetch failure fails closed (null) so the effort route 503s.
+  const fetchFails = await vibe.resolveEfforts({
+    model: 'mistral-large-4-0',
+    handle: { query: { supportedModels: async () => { throw new Error('vibe-acp unreachable'); } } },
   });
   assert.equal(fetchFails, null);
 });

@@ -2,6 +2,21 @@
 
 All notable changes to this project are documented here.
 
+## [0.5.2]
+- Mistral Vibe: new fifth provider, driven over the standalone `vibe-acp`
+  binary (ACP JSON-RPC over stdio)
+- Vibe capabilities: live model catalog with per-model thinking levels, mode
+  cycle (cockpit modes run Vibe in ask or accept-edits; Auto, Bypass and Don't
+  Ask stay in ask and cockpit auto-allows after its command guards), approvals answered with allow-once or allow-for-session options,
+  resume list + transcript view via `session/list` + `session/load`, MCP and
+  plugin toggles through `$VIBE_HOME/config.toml`, terminal output, and the
+  git-commit / git-pull / command guards
+- Vibe limitations: no rewind/fork yet, no quota chip (vibe has no headless
+  usage command), no cost pricing table so Vibe models show as unpriced, and
+  project-persistent approvals are not offered
+- Tests: new `tests/vibe-*.test.mjs` suites (modules, session, history,
+  models, extensions)
+
 ## [0.5.1]
 - Sessions: the + Folder button lets a running Claude session read and edit
   another folder, for that session only

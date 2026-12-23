@@ -4,7 +4,7 @@
 // one "group" summary row ("3 tool calls: Bash -> Read -> Edit") that stays
 // open until real text/thinking or turn end (see closeGroup call sites).
 
-import { resetToolCallStore, createToolCallRecord, completeToolCallRecord, appendToolOutput, mergeToolCallStore, recordOrphanResult, popOrphanResult } from '/tool-call-store.js';
+import { resetToolCallStore, createToolCallRecord, completeToolCallRecord, appendToolOutput, mergeToolCallStore, recordOrphanResult, popOrphanResult, getToolCallRecord } from '/tool-call-store.js';
 import { renderMarkdown } from '/markdown.js';
 import { joinStreamText, createFenceTracker } from '/stream-join.js';
 import { createDelegateView } from '/delegate-view.js';
@@ -346,6 +346,12 @@ function renderAssistant(container, message, turnPointIndex = null, assistantLab
       if (appendToLastStreamBlock(container, 'thinking', block.thinking, false)) continue;
       appendBlock(container, 'thinking', 'Thinking', block.thinking, [], container, null, usage, timestampMs); // always fully rendered now, no collapse/expand affordance (see module comment)
     } else if (block.type === 'tool_use') {
+      // Vibe repeats a call's id when its arguments change: patch that row
+      // instead of adding a second one.
+      if (block.input_update) {
+        updateToolCallInput(container, block);
+        continue;
+      }
       // Same live-vs-historical split as appendToolCallRow's own startedAtMs:
       // Date.now() is the real fired-at moment live; message.timestampMs is
       // the coarser fallback for a historical batch render.
@@ -449,6 +455,23 @@ function formatToolRowDuration(startedAtMs, resultAtMs) {
   if (startedAtMs == null || resultAtMs == null) return '–';
   const ms = resultAtMs - startedAtMs;
   return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(2)}s`;
+}
+
+function updateToolCallInput(container, block) {
+  const record = getToolCallRecord(container, block.id);
+  if (!record) return;
+  record.input = block.input;
+  record.payload = formatToolInput(record.name, block.input);
+  record.rowEl.querySelector('.tool-row-args').textContent = summarizeToolInput(record.name, block.input);
+  const commandValue = typeof block.input?.command === 'string' ? block.input.command : '';
+  if (commandValue) record.rowEl.querySelector('.tool-row-args').title = commandValue;
+
+  const group = record.rowEl.closest('.group')?._group;
+  const call = group?.callsById.get(record.id);
+  if (call) {
+    call.brief = briefForHeader(record.name, block.input);
+    renderGroupSummary(group);
+  }
 }
 
 // Patches the row appendToolCallRow already built - duration + status glyph -

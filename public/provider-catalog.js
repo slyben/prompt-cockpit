@@ -9,6 +9,7 @@ const BUILT_INS = Object.freeze({
   grok: Object.freeze({ id: 'grok', label: 'Grok' }),
   codex: Object.freeze({ id: 'codex', label: 'Codex' }),
   antigravity: Object.freeze({ id: 'antigravity', label: 'Antigravity' }),
+  vibe: Object.freeze({ id: 'vibe', label: 'Mistral Vibe' }),
 });
 
 function readableLabel(id) {

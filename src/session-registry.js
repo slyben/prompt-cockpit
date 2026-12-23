@@ -1366,7 +1366,7 @@ function applyAssistantUsage(row, message) {
   const model = message.message.model || row.model;
   if (!row.model && model) row.model = model;
   const toolNames = Array.isArray(message.message.content)
-    ? message.message.content.filter((b) => b && b.type === 'tool_use').map((b) => b.name)
+    ? message.message.content.filter((b) => b && b.type === 'tool_use' && !b.input_update).map((b) => b.name)
     : [];
   const accountingMessage = model && !message.message.model
     ? { ...message, message: { ...message.message, model } }

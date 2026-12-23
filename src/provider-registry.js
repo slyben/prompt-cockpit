@@ -24,6 +24,10 @@ import { startAntigravitySession } from './antigravity-session.js';
 import { listAntigravitySessions, fetchAntigravitySessionHistory } from './antigravity-history.js';
 import { listAntigravityModels } from './antigravity-models.js';
 import { fetchAntigravityRateLimits, readAntigravityAccountLimits, antigravityAccountUsageKey } from './antigravity-rate-limits.js';
+import { isVibeAvailable } from './vibe-cli.js';
+import { startVibeSession } from './vibe-session.js';
+import { listVibeSessions, fetchVibeSessionHistory } from './vibe-history.js';
+import { listVibeModels } from './vibe-models.js';
 import path from 'node:path';
 import { safeListClaudeSubscriptions, resolveClaudeSubscription } from './claude-subscriptions.js';
 
@@ -31,6 +35,10 @@ export const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 export const GROK_EFFORTS = ['low', 'medium', 'high', 'xhigh'];
 export const CODEX_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 export const ANTIGRAVITY_EFFORTS = ['low', 'medium', 'high', 'xhigh'];
+// Vibe thinking levels are per-model (each model option in the ACP config
+// advertises its own _meta.thinking_levels); this is the advertised superset
+// and resolveEfforts below narrows it against the live model, like Codex.
+export const VIBE_EFFORTS = ['off', 'low', 'medium', 'high', 'xhigh', 'max'];
 
 // Static launch-time catalogs - what the launcher's model/effort
 // dropdowns show before a session exists. Codex and Claude both discover
@@ -244,6 +252,66 @@ const PROVIDERS = Object.freeze({
       pluginToggleViaFile: false,
       conversationFork: false,
       rewindIncludesSelectedTurn: false,
+      projectPersistentApprovals: false,
+      rateLimitEvents: false,
+    }),
+  }),
+  vibe: Object.freeze({
+    id: 'vibe',
+    label: 'Mistral Vibe',
+    isAvailable: isVibeAvailable,
+    startSession: startVibeSession,
+    listResumableSessions: listVibeSessions,
+    fetchHistory: (id, cwd) => fetchVibeSessionHistory(id, cwd),
+    efforts: VIBE_EFFORTS,
+    listModels: () => listVibeModels(),
+    effortOptions: [
+      { value: '', label: 'Default' },
+      { value: 'off', label: 'Off' },
+      { value: 'low', label: 'Low' },
+      { value: 'medium', label: 'Medium' },
+      { value: 'high', label: 'High' },
+      { value: 'xhigh', label: 'Extra high' },
+      { value: 'max', label: 'Max' },
+    ],
+    // Thinking levels are per-model on Vibe; validate against the live model
+    // catalog rather than trusting the static superset (same seam as Codex).
+    // A catalog fetch failure returns null so the caller 503s instead.
+    resolveEfforts: async (row) => {
+      let models;
+      try {
+        models = await row.handle.query.supportedModels();
+      } catch {
+        return null;
+      }
+      const entry = row.model
+        ? models.find((m) => m.value === row.model || m.resolvedModel === row.model)
+        : models[0];
+      return entry?.supportedEfforts?.length ? entry.supportedEfforts : VIBE_EFFORTS;
+    },
+    // No accountLimits: vibe 3.2.9 has no headless quota/usage command (the
+    // /usage view is interactive-only), so there is nothing honest to poll.
+    capabilities: Object.freeze({
+      fileRewind: false,
+      thinkingBudget: false,
+      effort: true,
+      // No quota reset source, so auto-continue would never learn when to
+      // retry (see session-registry.js's reset scheduling).
+      autoContinue: false,
+      mcpToggle: true,
+      // MCP/plugin toggles are exposed through the session handle, which
+      // edits $VIBE_HOME/config.toml itself ([[mcp_servers]] disabled flag,
+      // enabled_plugins/disabled_plugins) - not Claude's settings.local.json
+      // file path, so pluginToggleViaFile stays false.
+      pluginToggleViaHandle: true,
+      pluginToggleViaFile: false,
+      // session/fork exists (messageId positioning) but turn-index -> user
+      // messageId resolution is not implemented yet; rewind stays off like
+      // Antigravity's until a vibe-rewind module lands.
+      conversationFork: false,
+      rewindIncludesSelectedTurn: false,
+      // vibe-acp offers an allow_always_permanent option, but Cockpit's
+      // project-rule store is not wired to it; don't offer what we can't honor.
       projectPersistentApprovals: false,
       rateLimitEvents: false,
     }),

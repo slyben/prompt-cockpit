@@ -141,6 +141,9 @@ before(async () => {
     GROK_HOME: process.env.GROK_HOME,
     CODEX_HOME: process.env.CODEX_HOME,
     AGY_APP_DATA_DIR: process.env.AGY_APP_DATA_DIR,
+    VIBE_HOME: process.env.VIBE_HOME,
+    VIBE_BIN: process.env.VIBE_BIN,
+    VIBE_ACP_BIN: process.env.VIBE_ACP_BIN,
     GROK_BIN: process.env.GROK_BIN,
     CODEX_BIN: process.env.CODEX_BIN,
     AGY_BIN: process.env.AGY_BIN,
@@ -150,6 +153,9 @@ before(async () => {
   process.env.GROK_HOME = path.join(rootDir, 'grok-home');
   process.env.CODEX_HOME = path.join(rootDir, 'codex-home');
   process.env.AGY_APP_DATA_DIR = path.join(rootDir, 'agy-home');
+  process.env.VIBE_HOME = path.join(rootDir, 'vibe-home');
+  process.env.VIBE_BIN = path.join(rootDir, 'missing-vibe');
+  process.env.VIBE_ACP_BIN = path.join(rootDir, 'missing-vibe-acp');
   process.env.GROK_BIN = path.join(rootDir, 'missing-grok');
   process.env.CODEX_BIN = path.join(rootDir, 'missing-codex');
   process.env.AGY_BIN = path.join(rootDir, 'missing-agy');
@@ -314,7 +320,7 @@ test('POST /api/sessions/:id/chain, chain-policy, and GET chain-log handle valid
 });
 
 test('GET /api/stats validates range and aggregates configured provider directories', async () => {
-  await writeFile(settingsFile, JSON.stringify({ hiddenAccounts: ['codex', 'grok', 'antigravity'] }));
+  await writeFile(settingsFile, JSON.stringify({ hiddenAccounts: ['codex', 'grok', 'antigravity', 'vibe'] }));
 
   const invalid = await dispatch('GET', '/api/stats?range=90d');
   assert.equal(invalid.status, 400);
@@ -327,7 +333,7 @@ test('GET /api/stats validates range and aggregates configured provider director
     assert.equal(body.sessions, 1);
     assert.equal(body.inputTokens, 120);
     assert.equal(body.outputTokens, 30);
-    assert.deepEqual(body.hiddenProviders, ['grok', 'codex', 'antigravity']);
+    assert.deepEqual(body.hiddenProviders, ['grok', 'codex', 'antigravity', 'vibe']);
   }
 });
 

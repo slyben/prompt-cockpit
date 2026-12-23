@@ -136,6 +136,7 @@
   .stats-heatmap-cell.provider-grok { --cell-color: var(--stats-grok); }
   .stats-heatmap-cell.provider-codex { --cell-color: var(--stats-codex); }
   .stats-heatmap-cell.provider-antigravity { --cell-color: var(--stats-antigravity); }
+  .stats-heatmap-cell.provider-vibe { --cell-color: var(--stats-vibe); }
   .stats-heatmap-legend { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-top: 8px; font-size: 0.6875rem; color: var(--muted); }
   .stats-provider-legend, .stats-heatmap-intensity, .stats-provider-item { display: flex; align-items: center; gap: 4px; }
   .stats-provider-legend { gap: 10px; }
@@ -149,10 +150,12 @@
   .stats-swatch-grok { background: var(--stats-grok); }
   .stats-swatch-codex { background: var(--stats-codex); }
   .stats-swatch-antigravity { background: var(--stats-antigravity); }
+  .stats-swatch-vibe { background: var(--stats-vibe); }
   .stats-provider-claude { color: var(--stats-claude); }
   .stats-provider-grok { color: var(--stats-grok); }
   .stats-provider-codex { color: var(--stats-codex); }
   .stats-provider-antigravity { color: var(--stats-antigravity); }
+  .stats-provider-vibe { color: var(--stats-vibe); }
   .stats-week-cost { display: flex; flex-direction: column; gap: 4px; }
   .stats-overview { margin-top: 16px; }
   .stats-overview summary { cursor: pointer; margin-bottom: 6px; }

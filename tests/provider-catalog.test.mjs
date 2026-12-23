@@ -11,6 +11,13 @@ test('provider catalog preserves the legacy ids-only /api/providers response', (
   assert.equal(catalog.validate(undefined), 'claude');
 });
 
+test('provider catalog labels the built-in vibe provider from an ids-only payload', () => {
+  const catalog = createProviderCatalog({ providers: ['claude', 'vibe'] });
+
+  assert.equal(catalog.label('vibe'), 'Mistral Vibe');
+  assert.equal(catalog.validate('vibe'), 'vibe');
+});
+
 test('provider catalog uses providerDetails and keeps a future Codex provider distinct', () => {
   const catalog = createProviderCatalog({
     providers: ['claude', 'codex'],

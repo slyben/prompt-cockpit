@@ -19,7 +19,7 @@ symlink needs Developer Mode there), and accept a comma as decimal separator
 in locale-formatted numbers. Sections below that
 say "all in `npm test`" were written before this split: read `npm run test:all`.
 
-All of it uses Node's built-in test runner. Fast, free, no network calls, no Claude/Grok/Codex/Antigravity CLI spawned - the
+All of it uses Node's built-in test runner. Fast, free, no network calls, no Claude/Grok/Codex/Antigravity/Vibe CLI spawned - the
 registry tests inject a stubbed `startSessionImpl`, and `session.test.mjs`
 injects a stubbed `queryImpl` (same pattern, one level deeper -
 `startSession` now takes it the same way `createSession` takes
@@ -888,7 +888,7 @@ Dropdown rendering and keyboard selection are hand-verified only.
 Git pull guard (`src/git-pull-guard.js`): `git-pull-guard.test.mjs` covers
 command recognition, the Claude hook and the server-wide switch, and
 `routes-coverage.test.mjs` covers `/api/pull-guard`. `provider-guards.test.mjs`
-covers Codex, Grok, and Antigravity session enforcement; the popup and settings
+covers Codex, Grok, Antigravity, and Vibe session enforcement; the popup and settings
 checkbox are hand-verified only. The check reads command text, so scripts and
 aliases can get past it.
 
@@ -898,13 +898,13 @@ blocking, scoped `/commit` validation, shell-wrapper unwrapping (`-c`/`-F`),
 git push detection, and global persistence in `~/.prompt-cockpit/settings.json`;
 `root-folder-guard.test.mjs` covers literal/PowerShell (`New-Item`, `ni`,
 `-Path`/`-Name`, quoted separators) directory checks. `provider-guards.test.mjs`
-verifies enforcement in Codex, Grok, and Antigravity sessions, and
+verifies enforcement in Codex, Grok, Antigravity, and Vibe sessions, and
 `routes-coverage.test.mjs` covers `/api/git-guard`.
 
 Command checks (`src/command-rules.js`): `command-rules.test.mjs` covers
 recognition, the server-wide switches and the Claude hooks; `routes-coverage.test.mjs`
 covers `/api/command-rules`, and `provider-guards.test.mjs` covers Codex, Grok,
-and Antigravity session enforcement. The dialog and settings checkboxes are
+Antigravity, and Vibe session enforcement. The dialog and settings checkboxes are
 hand-verified only. Codex and Grok only see commands they ask permission for,
 and do not report background runs, so a backgrounded sleep sent for approval
 there is blocked too.
@@ -1043,6 +1043,51 @@ Checked in a browser (Playwright against a temp-home Cockpit), before and again 
   (`@scope/name` plugins, `parseAgyMcpList`, CLI error surfacing, partial reload
   counts), `antigravity-history.js` brain transcript discovery/parsing,
   `antigravity-terminal-output.js`, and `antigravity-rate-limits.js`.
+
+## Mistral Vibe
+
+- `vibe-modules.test.mjs` covers the protocol/module layer: mode mapping both
+  directions plus `vibePermissionAction` / `pickPermissionOption`
+  (`vibe-messages.js`), `normalizeVibeToolName` (`_meta.tool_name` preference),
+  `vibeUpdateToMessages` chunk/tool-call/replay mapping, `flattenToolOutput`,
+  `usageFromVibeResult`, `contextUsageFromVibeUpdate`, `turnResultMessage`;
+  binary resolution (`VIBE_BIN` / `VIBE_ACP_BIN`, PATH, `~/.local/bin`,
+  Windows shim unwrap), arg safety, `spawnVibeAgent` / `killVibeProcess`,
+  `vibeDataDir` (`VIBE_HOME`), `parseJsonOutput`, `runVibeCommand`,
+  `isVibeAvailable`, and `createVibeTerminalOutput` byte-offset deltas.
+- `vibe-session.test.mjs` covers `startVibeSession` lifecycle: init with
+  model/effort/mode applied through vibe's config ids, usage + contextUsage
+  emission, resume via `session/load` (replay suppression, requested id kept,
+  the -31011 "open in another Vibe window" error surfaced), queue ops
+  (reorder/remove/sendNow), permission handling with toolCallId correlation
+  (git-guard denial, git-push confirmation), `resolveApproval`,
+  `setMode`/`setModel`/`setEffort` with `config_option_update` mode sync,
+  interrupt, close (`session/close` then kill), startup-error cleanup, and the
+  `query` surface (`supportedAgents`, unsupported
+  `reconnectMcpServer`/`setMaxThinkingTokens`).
+- `vibe-history.test.mjs` covers `listVibeSessions` (ACP `session/list`,
+  mapping/sorting, process always killed), `fetchVibeSessionHistory` (replay
+  conversion, model read from configOptions, clear -31011 error), and the
+  on-disk `meta.json` fallback (`listVibeSessionSummariesFromDisk`).
+- `vibe-models.test.mjs` covers `vibeConfigOptionsToModels` (configOptions
+  model options to catalog rows, per-model `_meta.thinking_levels` becoming
+  `supportedEfforts`), `listVibeModels` (short-lived ACP, `session/new` read,
+  close + kill, `[]` on failure), and the per-cwd cache.
+- `vibe-extensions.test.mjs` covers the config.toml parser/editor (defensive
+  TOML value parsing, `[[mcp_servers]]` tables and plugin arrays with line
+  indices, multi-line arrays), in-place edits that preserve everything else
+  (`editMcpServerDisabledInText`, `editPluginEnabledInText`),
+  `pluginNameFromKey`, and `createVibeExtensions` status/toggles plus
+  missing-file tolerance.
+- `provider-guards.test.mjs` also covers Vibe: command-rules, git-pull-guard
+  and git-commit-guard enforcement through vibe-session's toolCallId
+  correlation.
+- Also covered: a later `rawInput` reaching the approval and the history,
+  history of a live session served without a second process, a rejected launch
+  effort, child-process tracking, and comments in the plugin arrays. Not
+  covered by any test: the transcript card patching its input in
+  `stream-view.js`, the Stats tab's `totalsByProvider` fallback, the atomic
+  `config.toml` write, and any of this against a real `vibe-acp`.
 
 ## Rewind
 

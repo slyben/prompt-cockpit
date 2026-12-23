@@ -8,6 +8,7 @@ import { createAcpClient } from '../src/acp-client.js';
 import { startCodexSession } from '../src/codex-session.js';
 import { startGrokSession } from '../src/grok-session.js';
 import { startAntigravitySession } from '../src/antigravity-session.js';
+import { startVibeSession } from '../src/vibe-session.js';
 import { setGitGuardSettings } from '../src/git-commit-guard.js';
 import { setPullGuardEnabled } from '../src/git-pull-guard.js';
 import { setCommandRuleEnabled } from '../src/command-rules.js';
@@ -361,6 +362,140 @@ test('antigravity-session enforces command-rules, git-pull-guard, and git-commit
   assert.equal(approvals[0].approvalKind, 'git-push');
   handle.resolveApproval(approvals[0].requestId, { behavior: 'allow' });
   assert.deepEqual(await pushPromise, { outcome: { outcome: 'selected', optionId: 'allow-once' } });
+
+  handle.close();
+});
+
+// vibe-acp speaks the same ACP dialect but its session/request_permission
+// carries ONLY toolCall.toolCallId; the name/input arrive on the earlier
+// 'tool_call' session/update (tool name in _meta.tool_name). The mock below
+// reproduces that split so the guard checks are exercised through the
+// toolCallId correlation map in vibe-session.js.
+function createMockVibeConnection() {
+  const proc = new EventEmitter();
+  proc.kill = () => {};
+  let lineHandler = null;
+  let serverReqId = 200;
+  const pendingServerRequests = new Map();
+
+  const client = createAcpClient({
+    writeLine: (line) => {
+      const msg = JSON.parse(line);
+      if (msg.method && msg.id != null) {
+        Promise.resolve().then(() => {
+          let result = {};
+          if (msg.method === 'initialize') {
+            result = { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: false } } };
+          }
+          if (msg.method === 'session/new') {
+            result = { sessionId: 'vibe-guard-1', configOptions: [], modes: { currentModeId: 'accept-edits', availableModes: [] } };
+          }
+          lineHandler(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result }));
+        });
+      } else if (msg.id != null && pendingServerRequests.has(msg.id)) {
+        pendingServerRequests.get(msg.id)(msg.result);
+        pendingServerRequests.delete(msg.id);
+      }
+    },
+    subscribeLine: (h) => {
+      lineHandler = h;
+    },
+  });
+
+  function emitRequest(method, params) {
+    const id = ++serverReqId;
+    return new Promise((resolve) => {
+      pendingServerRequests.set(id, resolve);
+      lineHandler(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
+    });
+  }
+
+  function emitUpdate(update) {
+    lineHandler(JSON.stringify({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: { sessionId: 'vibe-guard-1', update },
+    }));
+  }
+
+  return { proc, client, emitRequest, emitUpdate };
+}
+
+const VIBE_PERMISSION_OPTIONS = [
+  { optionId: 'allow_once', kind: 'allow_once' },
+  { optionId: 'allow_always', kind: 'allow_always' },
+  { optionId: 'reject_once', kind: 'reject_once' },
+];
+
+test('vibe-session enforces command-rules, git-pull-guard, and git-commit-guard through toolCallId correlation', async () => {
+  const conn = createMockVibeConnection();
+  const messages = [];
+  const states = [];
+  const approvals = [];
+
+  const handle = startVibeSession({
+    cwd: tempRoot,
+    permissionMode: 'bypassPermissions',
+    connectImpl: () => conn,
+    onMessage: (m) => messages.push(m),
+    onStateChange: (s) => states.push(s),
+    onError: (err) => { throw err; },
+    onApprovalRequest: (req) => approvals.push(req),
+  });
+
+  await waitFor(() => states.includes('idle'), 'vibe idle');
+
+  // Emit the tool_call update first (as vibe-acp does), then the permission
+  // request that names only the toolCallId.
+  const askCmd = (command, toolCallId) => {
+    conn.emitUpdate({
+      sessionUpdate: 'tool_call',
+      toolCallId,
+      title: `bash: ${command}`,
+      kind: 'execute',
+      status: 'in_progress',
+      rawInput: { command },
+      _meta: { tool_name: 'bash', effect_kind: 'shell' },
+    });
+    return conn.emitRequest('session/request_permission', {
+      sessionId: 'vibe-guard-1',
+      toolCall: { toolCallId },
+      options: VIBE_PERMISSION_OPTIONS,
+    });
+  };
+
+  // 1. command-rules blocks foreground long sleep even in bypassPermissions.
+  const sleepBlocked = await askCmd('sleep 45', 'vibe-sleep');
+  assert.deepEqual(sleepBlocked, { outcome: { outcome: 'selected', optionId: 'reject_once' } });
+  assert.ok(messages.some((m) => m.subtype === 'permission_denied' && /long sleep/.test(m.decision_reason)));
+
+  // 2. git-pull-guard blocks `git pull`, allows when flag present or guard disabled.
+  const pullBlocked = await askCmd('git pull', 'vibe-pull-1');
+  assert.deepEqual(pullBlocked, { outcome: { outcome: 'selected', optionId: 'reject_once' } });
+  assert.ok(messages.some((m) => m.cockpit_popup && /--no-recurse-submodules/.test(m.decision_reason)));
+
+  const pullSafe = await askCmd('git pull --no-recurse-submodules', 'vibe-pull-2');
+  assert.deepEqual(pullSafe, { outcome: { outcome: 'selected', optionId: 'allow_once' } });
+
+  await setPullGuardEnabled(false);
+  const pullGuardOff = await askCmd('git pull', 'vibe-pull-3');
+  assert.deepEqual(pullGuardOff, { outcome: { outcome: 'selected', optionId: 'allow_once' } });
+
+  // 3. git-commit-guard blocks AI attribution and invalid commit message when enabled.
+  const attrBlocked = await askCmd('git commit -m "fix: x\n\nCo-Authored-By: Mistral Vibe <ai@example.com>"', 'vibe-commit-1');
+  assert.deepEqual(attrBlocked, { outcome: { outcome: 'selected', optionId: 'reject_once' } });
+  assert.ok(messages.some((m) => /AI attribution text/.test(m.decision_reason)));
+
+  await setGitGuardSettings({ mode: 'commit', validateCommitMessage: true });
+  const badMsgBlocked = await askCmd('git commit -m "missing scope"', 'vibe-commit-2');
+  assert.deepEqual(badMsgBlocked, { outcome: { outcome: 'selected', optionId: 'reject_once' } });
+
+  // 4. command-rules 'ask' (git push) raises operator confirmation and honors allow.
+  const pushPromise = askCmd('git push origin main', 'vibe-push');
+  await waitFor(() => approvals.length === 1, 'vibe push approval');
+  assert.equal(approvals[0].approvalKind, 'git-push');
+  handle.resolveApproval(approvals[0].requestId, { behavior: 'allow' });
+  assert.deepEqual(await pushPromise, { outcome: { outcome: 'selected', optionId: 'allow_once' } });
 
   handle.close();
 });

@@ -3,7 +3,7 @@
   "version": "0.5.1",
   "private": true,
   "license": "MIT",
-  "description": "Browser cockpit for driving Claude Code, Grok, Codex, and Antigravity CLI sessions.",
+  "description": "Browser cockpit for driving Claude Code, Grok, Codex, Antigravity, and Mistral Vibe CLI sessions.",
   "type": "module",
   "engines": {
     "node": ">=22.15.0"

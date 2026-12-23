@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, rm, symlink, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { aggregateGlobalStats, claudeProjectsDirs, computeGlobalStats, getCachedStats, STATS_RANGES } from '../src/global-stats.js';
@@ -413,6 +413,167 @@ test('computeGlobalStats counts Antigravity model requests from its transcripts'
     assert.equal(stats.outputTokens, 8);
     assert.equal(stats.cacheReadTokens, 40);
     assert.deepEqual(stats.unpricedModels, ['gemini-test']);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+// Synthetic Mistral Vibe session fixtures, mirroring the on-disk format
+// probed from real sessions (see src/vibe-stats-scan.js's header comment):
+// journal/*.jsonl records + listing-summary.json cumulative totals.
+function vibeCoreInput(seq, tsMs) {
+  return JSON.stringify({ sequence: seq, type: 'core_input', payload: { input: { determinism: { time_unix_ms: tsMs } } } });
+}
+function vibeProjectionDelta(seq, tsMs, model) {
+  return JSON.stringify({
+    sequence: seq,
+    type: 'projection_delta',
+    payload: { session_api: { agent_config: { completion: { model } } }, delta: [{ entry: { createdAt: tsMs } }] },
+  });
+}
+function vibeCompletion(seq, usage) {
+  return JSON.stringify({
+    sequence: seq,
+    type: 'action_result',
+    payload: { result: { type: 'completion_succeeded', result: { usage } } },
+  });
+}
+function vibeToolResult(seq) {
+  return JSON.stringify({ sequence: seq, type: 'action_result', payload: { result: { type: 'tool_succeeded', result: 'succeeded' } } });
+}
+function vibeListing({ createdAt, updatedAt, tokenUsage, model }) {
+  return JSON.stringify({
+    entry: {
+      session: { createdAt, updatedAt, tokenUsage },
+      metadata: { active_model: model },
+    },
+  });
+}
+
+test('computeGlobalStats counts Mistral Vibe per-request journal usage reconciled against cumulative session totals', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'cockpit-stats-vibe-'));
+  try {
+    const unified = path.join(root, 'logs', 'session', 'unified');
+    const t0 = Date.parse('2026-12-08T12:00:00Z');
+    const t1 = Date.parse('2026-12-08T12:05:00Z');
+    const t2 = Date.parse('2026-12-08T13:00:00Z');
+
+    // Session 1: journal retains two completion_succeeded records (one per
+    // model request) plus noise records that must be ignored. vibe's
+    // input_tokens INCLUDE the cached part, so the scanner must subtract:
+    // request 1 maps to input 60 / cacheRead 40, request 2 to input 40 /
+    // cacheRead 10 (journal sums: input 100, output 15, cacheRead 50).
+    // Its listing-summary cumulative totals are HIGHER (input 800 / output
+    // 100 / cacheRead 200 after the cached subtraction), so the compacted-away
+    // remainder (input 700, output 85, cacheRead 150) gets one catch-up row.
+    const sess1 = path.join(unified, 'sess-1');
+    await mkdir(path.join(sess1, 'journal'), { recursive: true });
+    await writeFile(path.join(sess1, 'journal', '0000000000000001.jsonl'), [
+      vibeCoreInput(1, t0),
+      vibeProjectionDelta(2, t0, 'mistral-test'),
+      vibeCompletion(3, { input_tokens: 100, output_tokens: 10, cached_input_tokens: 40, cache_write_tokens: 0, reasoning_tokens: 0, total_tokens: 110 }),
+      vibeToolResult(4),
+      vibeCoreInput(5, t1),
+      vibeCompletion(6, { input_tokens: 50, output_tokens: 5, cached_input_tokens: 10, cache_write_tokens: 0, reasoning_tokens: 0, total_tokens: 55 }),
+      '{"truncated',
+    ].join('\n') + '\n');
+    await writeFile(path.join(sess1, 'listing-summary.json'), vibeListing({
+      createdAt: t0,
+      updatedAt: t1,
+      tokenUsage: { inputTokens: 1000, outputTokens: 100, cachedInputTokens: 200, totalTokens: 1100 },
+      model: 'mistral-test',
+    }));
+
+    // Session 2: journal fully compacted (no completion records left), so the
+    // whole cumulative total becomes the catch-up row (input 1000 - cached
+    // 200 = 800). Its stale meta.json snapshot carries different numbers and
+    // must NOT win over the listing-summary.
+    const sess2 = path.join(unified, 'sess-2');
+    await mkdir(path.join(sess2, 'journal'), { recursive: true });
+    await writeFile(path.join(sess2, 'journal', '0000000000000847.jsonl'), [
+      vibeCoreInput(847, t2),
+      vibeProjectionDelta(848, t2, 'mistral-test'),
+    ].join('\n') + '\n');
+    await writeFile(path.join(sess2, 'listing-summary.json'), vibeListing({
+      createdAt: t2 - 3600000,
+      updatedAt: t2,
+      tokenUsage: { inputTokens: 1000, outputTokens: 100, cachedInputTokens: 200, totalTokens: 1100 },
+      model: 'mistral-test',
+    }));
+    await writeFile(path.join(sess2, 'meta.json'), JSON.stringify({
+      token_usage: { input_tokens: 999, output_tokens: 1, cached_input_tokens: 0, total_tokens: 1000 },
+      config: { active_model: 'stale-model' },
+      start_time: '2026-12-08T11:00:00Z',
+      end_time: '2026-12-08T11:30:00Z',
+    }));
+
+    // Session 3: nothing readable yet - must be skipped without breaking.
+    await mkdir(path.join(unified, 'sess-empty'), { recursive: true });
+
+    const stats = await computeGlobalStats(path.join(root, 'no-claude'), {
+      range: 'all',
+      now: Date.parse('2026-12-08T14:00:00Z'),
+      vibeDataDir: root,
+    });
+
+    // 2 retained requests + 1 catch-up row per session, all on one day.
+    const [day] = Object.keys(stats.dailyByProvider);
+    assert.deepEqual(stats.dailyByProvider[day], { vibe: 4 });
+    assert.equal(stats.perProvider.vibe.sessions, 2);
+    assert.equal(stats.sessions, 2);
+    // input: (60 + 40) journal + 700 catch-up + 800 compacted session
+    assert.equal(stats.inputTokens, 1600);
+    assert.equal(stats.outputTokens, 200);
+    assert.equal(stats.cacheReadTokens, 400);
+    assert.equal(stats.totalTokens, 2200);
+    assert.equal(stats.favoriteModel, 'mistral-test');
+    assert.deepEqual(stats.unpricedModels, ['mistral-test']);
+    assert.equal(stats.hiddenProviders.includes('vibe'), false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('computeGlobalStats hides vibe on request and rescans a passed vibeDataDir instead of serving a stale cache', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'cockpit-stats-vibe-hidden-'));
+  try {
+    const unified = path.join(root, 'logs', 'session', 'unified');
+    const t0 = Date.parse('2026-12-08T12:00:00Z');
+    const sess1 = path.join(unified, 'sess-1');
+    await mkdir(path.join(sess1, 'journal'), { recursive: true });
+    const journalPath = path.join(sess1, 'journal', '0000000000000001.jsonl');
+    await writeFile(journalPath, [
+      vibeCoreInput(1, t0),
+      vibeProjectionDelta(2, t0, 'mistral-test'),
+      vibeCompletion(3, { input_tokens: 100, output_tokens: 10, cached_input_tokens: 0, cache_write_tokens: 0, reasoning_tokens: 0, total_tokens: 110 }),
+    ].join('\n') + '\n');
+
+    const opts = { range: 'all', now: Date.parse('2026-12-08T14:00:00Z'), vibeDataDir: root };
+    const shown = await computeGlobalStats(path.join(root, 'no-claude'), opts);
+    assert.equal(shown.perProvider.vibe.sessions, 1);
+    assert.equal(shown.inputTokens, 100);
+
+    const hidden = await computeGlobalStats(path.join(root, 'no-claude'), { ...opts, hidden: ['vibe'] });
+    assert.equal(hidden.perProvider.vibe.sessions, 0);
+    assert.equal(hidden.inputTokens, 0);
+    assert.deepEqual(hidden.hiddenProviders, ['vibe']);
+
+    // Passing vibeDataDir keeps the scan out of the 15s stats cache, so an
+    // appended request is reflected on the very next call (mtime bumped
+    // explicitly so the scan-cache layer cannot serve a stale entry either).
+    await writeFile(journalPath, [
+      vibeCoreInput(1, t0),
+      vibeProjectionDelta(2, t0, 'mistral-test'),
+      vibeCompletion(3, { input_tokens: 100, output_tokens: 10, cached_input_tokens: 0, cache_write_tokens: 0, reasoning_tokens: 0, total_tokens: 110 }),
+      vibeCoreInput(4, t0 + 1000),
+      vibeCompletion(5, { input_tokens: 7, output_tokens: 3, cached_input_tokens: 0, cache_write_tokens: 0, reasoning_tokens: 0, total_tokens: 10 }),
+    ].join('\n') + '\n');
+    const later = new Date(Date.parse('2026-12-08T12:10:00Z'));
+    await utimes(journalPath, later, later);
+    const rescanned = await computeGlobalStats(path.join(root, 'no-claude'), opts);
+    assert.equal(rescanned.perProvider.vibe.sessions, 1);
+    assert.equal(rescanned.inputTokens, 107);
+    assert.equal(rescanned.outputTokens, 13);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

@@ -88,8 +88,17 @@ export function createAcpClient({ writeLine, subscribeLine }) {
       const waiter = pending.get(msg.id);
       if (!waiter) return;
       pending.delete(msg.id);
-      if (msg.error) waiter.reject(new Error(acpErrorMessage(msg.error)));
-      else waiter.resolve(msg.result);
+      if (msg.error) {
+        const err = new Error(acpErrorMessage(msg.error));
+        // Preserve the JSON-RPC code/data additively (message text unchanged)
+        // so providers can branch on structured errors, e.g. vibe-acp's
+        // -31011 "session open in another Vibe window".
+        if (msg.error && typeof msg.error === 'object') {
+          if (msg.error.code != null) err.code = msg.error.code;
+          if (msg.error.data !== undefined) err.data = msg.error.data;
+        }
+        waiter.reject(err);
+      } else waiter.resolve(msg.result);
       return;
     }
     if (msg.method) {

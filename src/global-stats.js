@@ -4,8 +4,9 @@
 // re-derives everything from local transcripts: Claude JSONL under
 // ~/.claude/projects, Grok updates.jsonl under ~/.grok/sessions, Codex
 // rollout JSONL under ~/.codex/sessions (with thread/list activity as a
-// fallback for records that are no longer on disk), and Antigravity
-// transcripts under ~/.gemini/antigravity-cli/brain.
+// fallback for records that are no longer on disk), Antigravity
+// transcripts under ~/.gemini/antigravity-cli/brain, and Mistral Vibe
+// session journals under ~/.vibe/logs/session/unified.
 import { createReadStream } from 'node:fs';
 import { readFile, realpath } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
@@ -17,6 +18,8 @@ import { scanGrokUsageFile } from './grok-history.js';
 import { scanCodexUsageSessions } from './codex-history.js';
 import { antigravityDataDir } from './antigravity-cli.js';
 import { listAllAntigravityTranscripts, scanAntigravityUsageFile } from './antigravity-history.js';
+import { vibeDataDir } from './vibe-cli.js';
+import { listAllVibeTranscripts, scanVibeUsageFile } from './vibe-stats-scan.js';
 import { costForUsage } from './usage.js';
 import { safeListClaudeSubscriptions } from './claude-subscriptions.js';
 import { readHiddenAccounts } from './hidden-accounts.js';
@@ -92,7 +95,7 @@ function addDays(key, delta) {
   return dayKey(dt.getTime());
 }
 
-const STATS_PROVIDERS = ['claude', 'grok', 'codex', 'antigravity'];
+const STATS_PROVIDERS = ['claude', 'grok', 'codex', 'antigravity', 'vibe'];
 
 function emptyProviderTotals() {
   return { costUsd: 0, inputTokens: 0, outputTokens: 0, sessions: 0 };
@@ -389,7 +392,7 @@ function isHiddenClaudeScan({ accounts = [], owners = {}, accountUuid }, hidden)
   return holders.length > 0 && holders.every((id) => hidden.includes(`claude:${id}`));
 }
 
-async function scanAllProviders(projectsDir, grokSessionsDir, scanCodex, antigravityDir) {
+async function scanAllProviders(projectsDir, grokSessionsDir, scanCodex, antigravityDir, vibeDir) {
   const dirs = Array.isArray(projectsDir) ? projectsDir : [projectsDir];
   const claudeFiles = (await Promise.all(dirs.map(async (entry) => {
     const { dir, accounts, owners } = typeof entry === 'string' ? { dir: entry } : entry;
@@ -427,11 +430,22 @@ async function scanAllProviders(projectsDir, grokSessionsDir, scanCodex, antigra
       provider: 'antigravity',
     })));
   }
+  if (vibeDir) {
+    // One scan per session DIRECTORY (journal/*.jsonl + summary files);
+    // listAllVibeTranscripts folds the newest mtime across them into
+    // f.mtimeMs so any append invalidates the cached scan.
+    const vibeSessions = await listAllVibeTranscripts(vibeDir);
+    scans.push(...await mapWithConcurrency(vibeSessions, DEFAULT_SCAN_CONCURRENCY, async (f) => ({
+      ...await cachedScan(f.filePath, f.mtimeMs, scanVibeUsageFile),
+      provider: 'vibe',
+    })));
+  }
   return scans;
 }
 
 export async function computeGlobalStats(projectsDirArg, {
   range = 'all', now = Date.now(), grokSessionsDir, scanCodexSessions, antigravityDataDir: agyDirArg,
+  vibeDataDir: vibeDirArg,
   hidden: hiddenArg,
 } = {}) {
   const normalizedRange = normalizeRange(range);
@@ -448,8 +462,11 @@ export async function computeGlobalStats(projectsDirArg, {
   const agyDir = !shown('antigravity') ? null : agyDirArg === undefined
     ? (isDefault ? antigravityDataDir() : null)
     : agyDirArg;
+  const vibeDir = !shown('vibe') ? null : vibeDirArg === undefined
+    ? (isDefault ? vibeDataDir() : null)
+    : vibeDirArg;
   const aggregate = async (at) => {
-    const scans = (await scanAllProviders(projectsDir, grokDir, codexScan, agyDir))
+    const scans = (await scanAllProviders(projectsDir, grokDir, codexScan, agyDir, vibeDir))
       .filter((scan) => scan.provider !== 'claude' || (shown('claude') && !isHiddenClaudeScan(scan, hidden)));
     return {
       ...aggregateGlobalStats(scans, { range: normalizedRange, now: at }),
@@ -459,7 +476,8 @@ export async function computeGlobalStats(projectsDirArg, {
   const cacheable = isDefault
     && grokSessionsDir === undefined
     && scanCodexSessions === undefined
-    && agyDirArg === undefined;
+    && agyDirArg === undefined
+    && vibeDirArg === undefined;
   if (!cacheable) return aggregate(now);
   // Aggregation uses a fresh Date.now() (not the possibly-stale `now`
   // captured above) - correct for a background refresh that completes

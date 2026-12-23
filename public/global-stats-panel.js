@@ -223,6 +223,7 @@ const STATS_PROVIDERS = [
   { id: 'grok', label: 'Grok' },
   { id: 'codex', label: 'Codex' },
   { id: 'antigravity', label: 'Antigravity' },
+  { id: 'vibe', label: 'Mistral Vibe' },
 ];
 const LEVEL_MIX_PCT = [0, 25, 50, 75, 100];
 
@@ -357,6 +358,7 @@ function providerIdForModel(model) {
   if (id.includes('grok')) return 'grok';
   if (id.includes('codex') || id.startsWith('gpt-')) return 'codex';
   if (id.startsWith('gemini-')) return 'antigravity';
+  if (/(mistral|mixtral|devstral|codestral|magistral|ministral|leanstral|pixtral|voxtral)/.test(id)) return 'vibe';
   return 'claude';
 }
 
@@ -370,7 +372,10 @@ function totalsByProvider(stats) {
     { ...emptyProviderTotals(), ...(stats.perProvider && stats.perProvider[id]) },
   ]));
   const hasCost = STATS_PROVIDERS.some(({ id }) => out[id].costUsd > 0);
-  if (hasCost) return out;
+  // perModel is only a fallback for a payload with no per-provider totals;
+  // adding it on top of filled ones would count the tokens twice.
+  const hasTokens = STATS_PROVIDERS.some(({ id }) => out[id].inputTokens > 0 || out[id].outputTokens > 0);
+  if (hasCost || hasTokens) return out;
   for (const row of stats.perModel || []) {
     const id = providerIdForModel(row.model);
     if (!id || !out[id]) continue;

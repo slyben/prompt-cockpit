@@ -30,6 +30,7 @@ export const GROUPS = [
   { name: 'grok', source: /^src\/grok-/, tests: provider('grok') },
   { name: 'codex', source: /^src\/codex-/, tests: provider('codex') },
   { name: 'antigravity', source: /^src\/antigravity-/, tests: provider('antigravity') },
+  { name: 'vibe', source: /^src\/vibe-/, tests: provider('vibe') },
   { name: 'auto-pilot', source: /^src\/(routes\/)?autopilot/, tests: (file) => file.startsWith('tests/autopilot') || named('shutdown')(file) },
   {
     name: 'superagent',

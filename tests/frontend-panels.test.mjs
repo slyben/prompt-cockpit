@@ -1443,7 +1443,7 @@ test('list-panel, mcp-panel, and plugin-panel guard concurrent refresh/reload ra
   assert.equal(reloadBtn.disabled, false);
 });
 
-test('global-stats-panel filters hiddenProviders in token usage legend/aria-label and includes Antigravity in copy', async (t) => {
+test('global-stats-panel filters hiddenProviders in token usage legend/aria-label and includes Antigravity and Mistral Vibe in copy', async (t) => {
   const prevFetch = globalThis.fetch;
   const prevCreateElementNS = globalThis.document.createElementNS;
   globalThis.document.createElementNS = (ns, tag) => {
@@ -1462,10 +1462,10 @@ test('global-stats-panel filters hiddenProviders in token usage legend/aria-labe
     dailyCounts: {},
     dailyByProvider: {},
     dailyTokensByProvider: {
-      '2026-12-17': { claude: 1000, grok: 0, codex: 500, antigravity: 200 },
+      '2026-12-17': { claude: 1000, grok: 0, codex: 500, antigravity: 200, vibe: 300 },
     },
     hiddenProviders: ['grok', 'codex'],
-    totalTokens: 1700,
+    totalTokens: 2000,
     sessions: 2,
     longestSessionMs: 60_000,
     activeDays: 1,
@@ -1509,12 +1509,14 @@ test('global-stats-panel filters hiddenProviders in token usage legend/aria-labe
   assert.doesNotMatch(legend.textContent, /Codex/);
   assert.match(legend.textContent, /Claude/);
   assert.match(legend.textContent, /Antigravity/);
+  assert.match(legend.textContent, /Mistral Vibe/);
   assert.equal(svg.getAttribute('aria-label').includes('Antigravity'), true);
+  assert.equal(svg.getAttribute('aria-label').includes('Mistral Vibe'), true);
   assert.equal(svg.getAttribute('aria-label').includes('Grok'), false);
 
-  // Cost section copy must mention Antigravity.
+  // Cost section copy must mention Antigravity and Mistral Vibe.
   const weekCostSection = cost.children[1];
-  assert.match(weekCostSection.textContent, /Claude \/ Grok \/ Codex \/ Antigravity/);
+  assert.match(weekCostSection.textContent, /Claude \/ Grok \/ Codex \/ Antigravity \/ Mistral Vibe/);
 });
 
 test('settings does not latch screenshotsSeeded on /api/os-defaults 401 before operator token', async (t) => {
