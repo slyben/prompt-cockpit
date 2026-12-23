@@ -116,10 +116,12 @@ test('descriptors own launch, history, and capability metadata', () => {
   assert.equal(vibe.capabilities.mcpToggle, true);
   assert.equal(vibe.capabilities.effort, true);
   assert.equal(vibe.capabilities.thinkingBudget, false);
-  // No headless quota source on vibe 3.2.9: no accountLimits advertised.
+  // Quota rides the ACP agent's account/read extension (vibe-rate-limits.js).
+  assert.equal(typeof vibe.accountLimits, 'function');
   assert.deepEqual(providerDetails('vibe').launch, {
     efforts: vibe.efforts,
     dynamicModels: true,
+    accountLimits: true,
     effortOptions: vibe.effortOptions,
   });
 });

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { supportedEffortsForModel } from '../public/provider-catalog.js';
+import { sortModelsByPower } from '../public/model-power-ranking.js';
 
 const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
 const sourceStart = app.indexOf('let startModelsRequest =');
@@ -31,6 +32,7 @@ function setup(fetch) {
     launchModels: () => [{ value: '', label: 'Default model' }],
     providerCatalog: { get: () => null, label: (id) => id },
     supportedEffortsForModel,
+    sortModelsByPower,
     THINKING_BUDGET_PRESETS: [],
     document: { createElement: () => ({}) },
   });
@@ -58,6 +60,7 @@ function settingsSetup({ models, currentModel }) {
       : { effortOptions: [{ value: 'low', label: 'Low' }] },
     providerCatalog: { get: () => ({ capabilities: { thinkingBudget: false } }), label: (id) => id },
     supportedEffortsForModel,
+    sortModelsByPower,
     document: { createElement: () => ({}) },
   });
   vm.runInContext(settingsSource, context);
@@ -76,6 +79,16 @@ test('launcher exposes discovered Codex model values for selection', async () =>
   assert.equal(ui.select.disabled, false);
   assert.equal(ui.select.children[0].value, 'available-model');
   assert.equal(ui.select.children[0].textContent, 'Available model');
+});
+
+test('sorting by power keeps the provider\'s first model preselected', async () => {
+  const ui = setup(async () => ({ ok: true, json: async () => [
+    { value: 'gpt-5.4', displayName: 'GPT 5.4' },
+    { value: 'gpt-6', displayName: 'GPT 6' },
+  ] }));
+  await ui.fill();
+  assert.deepEqual(ui.select.children.map((option) => option.value), ['gpt-6', 'gpt-5.4']);
+  assert.equal(ui.select.value, 'gpt-5.4');
 });
 
 test('launcher narrows Codex effort choices to the selected discovered model', async () => {

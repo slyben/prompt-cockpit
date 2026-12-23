@@ -28,6 +28,7 @@ import { isVibeAvailable } from './vibe-cli.js';
 import { startVibeSession } from './vibe-session.js';
 import { listVibeSessions, fetchVibeSessionHistory } from './vibe-history.js';
 import { listVibeModels } from './vibe-models.js';
+import { fetchVibeRateLimits, vibeAccountUsageKey } from './vibe-rate-limits.js';
 import path from 'node:path';
 import { safeListClaudeSubscriptions, resolveClaudeSubscription } from './claude-subscriptions.js';
 
@@ -289,14 +290,18 @@ const PROVIDERS = Object.freeze({
         : models[0];
       return entry?.supportedEfforts?.length ? entry.supportedEfforts : VIBE_EFFORTS;
     },
-    // No accountLimits: vibe 3.2.9 has no headless quota/usage command (the
-    // /usage view is interactive-only), so there is nothing honest to poll.
+    // Quota rides the ACP agent's account/read extension (see
+    // vibe-rate-limits.js): no headless CLI command exists, but a throwaway
+    // vibe-acp process answers account/read once a session exists.
+    accountLimits: fetchVibeRateLimits,
+    accountLimitsKey: vibeAccountUsageKey,
     capabilities: Object.freeze({
       fileRewind: false,
       thinkingBudget: false,
       effort: true,
-      // No quota reset source, so auto-continue would never learn when to
-      // retry (see session-registry.js's reset scheduling).
+      // autoContinue stays off: the week reset is now readable (see
+      // accountLimits above), but wiring Vibe's rate-limit hit detection to
+      // the reset scheduling is a separate change.
       autoContinue: false,
       mcpToggle: true,
       // MCP/plugin toggles are exposed through the session handle, which

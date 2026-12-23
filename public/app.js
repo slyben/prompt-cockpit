@@ -38,6 +38,7 @@ import { initHistorySearch } from '/history-search.js';
 import { PERMISSION_MODES } from '/permissions.js';
 import { thinkingRulesFor, offBlockedReason, effortBlockedByOffReason } from '/thinking-rules.js';
 import { createProviderCatalog, supportedEffortsForModel, visibleAccounts, visibleProviders } from '/provider-catalog.js';
+import { sortModelsByPower } from '/model-power-ranking.js';
 import { createAgentLivenessTracker } from '/agent-liveness.js';
 import { groupHome } from '/home-list.js';
 import { appendSessionTitle, renderHomeList } from '/home-view.js';
@@ -2663,13 +2664,19 @@ async function fillStartModels() {
     if (request !== startModelsRequest) return;
     startModelSelect.disabled = false;
   }
+  // Curated per-provider power order (public/model-power-ranking.js): the
+  // most powerful model shows first on the landing page; unlisted models
+  // keep their original relative order at the end. Sorting is display only:
+  // the provider's own first entry (its default) stays preselected.
+  const preferred = list[0]?.value;
   startModelSelect.innerHTML = '';
-  for (const item of list) {
+  for (const item of sortModelsByPower(provider, list)) {
     const opt = document.createElement('option');
     opt.value = item.value;
     opt.textContent = item.label;
     startModelSelect.append(opt);
   }
+  if (preferred !== undefined) startModelSelect.value = preferred;
   if (typeof fillStartEffort === 'function') fillStartEffort();
 }
 

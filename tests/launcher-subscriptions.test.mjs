@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { createProviderCatalog, supportedEffortsForModel, visibleAccounts, visibleProviders } from '../public/provider-catalog.js';
+import { sortModelsByPower } from '../public/model-power-ranking.js';
 import { providerPickerKind } from '../public/home-format.js';
 
 const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
@@ -33,6 +34,7 @@ function setup(remembered = 'claude:gmail', subscriptions = [{ id: 'default', la
     startProviderToggle: toggle, providerPickerKind, startEffortLabel: { textContent: '' },
     MutationObserver: class { observe() {} },
     URLSearchParams, encodeURIComponent, supportedEffortsForModel, visibleAccounts, visibleProviders,
+    sortModelsByPower,
     startTargetSelect: target, startSubscriptionError: { hidden: true, textContent: '' },
     startModelSelect: model, startEffortSelect: selectStub(), startClaudeEffortSelect: selectStub(),
     THINKING_BUDGET_PRESETS: [],
